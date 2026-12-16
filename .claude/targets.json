@@ -1,0 +1,5 @@
+{
+  "app": "ks-beam",
+  "targets": ["android-phone","windows","macos","google-tv"],
+  "agents": ["android-phone-agent","windows-desktop-agent","macos-desktop-agent","google-tv-agent"]
+}

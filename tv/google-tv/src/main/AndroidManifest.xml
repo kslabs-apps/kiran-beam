@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Google TV app: the receiver, with the Leanback launcher entry and the banner. Permissions
+     and the application come from :shared. Google Play offers it to TVs only. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-feature android:name="android.software.leanback" android:required="true" />
+    <!-- The receiver keeps running in the background once KS Beam is opened (ReceiverService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- "Display over other apps", granted by the user in Settings: the only way Android lets a
+         background app bring itself forward, so a cast appears while another app is on screen. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <!-- Many TVs are on Ethernet; the Wi-Fi permissions must not make Wi-Fi a requirement. -->
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
+
+    <application android:banner="@drawable/tv_banner">
+        <!-- Marks this build as the TV app; the phone app has none. The role comes from the app
+             (this module's activity), never from the device. -->
+        <meta-data android:name="com.ks.beam.FORM_FACTOR" android:value="tv" />
+        <activity
+            android:name=".ReceiverActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|fontScale|locale|layoutDirection|density">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".ReceiverService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+    </application>
+</manifest>

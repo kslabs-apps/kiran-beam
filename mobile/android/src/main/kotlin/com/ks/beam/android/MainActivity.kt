@@ -1,0 +1,152 @@
+package com.ks.beam.android
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Bundle
+import android.os.LocaleList
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.Dispatchers
+import com.ks.beam.ui.rememberBeamState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.ColorScheme
+import android.net.Uri
+import android.content.Intent
+import com.ks.beam.core.MediaSource
+import com.ks.beam.ui.BeamApp
+import com.ks.beam.ui.BeamPlatform
+import com.ks.beam.ui.CastLock
+import com.ks.beam.ui.CastSession
+import com.ks.beam.ui.SettingsStore
+import kotlinx.coroutines.CompletableDeferred
+
+/**
+ * The phone app's activity: the sender (the shared interface). The receiver is the separate
+ * Google TV app (tv/google-tv); this app is the sender on every device it is installed on.
+ */
+class MainActivity : ComponentActivity(), BeamPlatform {
+    private var pending: CompletableDeferred<MediaSource?>? = null
+
+    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val result = uri?.let { runCatching { ContentMediaSource.from(contentResolver, it) }.getOrNull() }
+        pending?.complete(result)
+        pending = null
+    }
+
+    // Asked once, when it matters: the notification when the first cast starts (Android 13+).
+    private val askPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    // Android 17 asks before an app reaches the local network: the interface (and its first search)
+    // starts once the user has answered.
+    private val askLocalNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { show() }
+
+    // Debug builds only: `adb shell am start -n com.ks.beam/.android.MainActivity --es ks.beam.renderer <desc.xml URL>`
+    // casts to a renderer that SSDP cannot reach (emulators behind their own NAT).
+    override val extraRenderers: List<String>
+        get() = if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            listOfNotNull(intent?.getStringExtra("ks.beam.renderer"))
+        } else {
+            emptyList()
+        }
+
+    override val settings: SettingsStore by lazy { PrefsStore(getSharedPreferences("settings", MODE_PRIVATE)) }
+
+    override val systemLanguages: List<String>
+        get() = systemLanguageTags()
+
+    // The phone app's own APK from KS Beam's releases, never the TV app's.
+    override val updater by lazy { androidUpdater(this, settings, tv = false) }
+
+    override fun onDestroy() {
+        updater.close()
+        super.onDestroy()
+    }
+
+    override suspend fun pickMedia(): MediaSource? {
+        pending?.complete(null)
+        val deferred = CompletableDeferred<MediaSource?>()
+        pending = deferred
+        picker.launch(arrayOf("video/*", "audio/*", "image/*"))
+        return deferred.await()
+    }
+
+    override fun searchLock(): AutoCloseable {
+        val wifi = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
+        val lock = wifi.createMulticastLock("ks-beam-ssdp").apply { setReferenceCounted(false); acquire() }
+        return AutoCloseable { if (lock.isHeld) lock.release() }
+    }
+
+    override fun castLock(session: CastSession): CastLock {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !granted(Manifest.permission.POST_NOTIFICATIONS)) {
+            askPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        return CastService.lock(this, session)
+    }
+
+    private fun granted(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    @Composable
+    override fun ProvideLanguage(language: String, content: @Composable () -> Unit) =
+        ProvideAndroidLanguage(language, content)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        takeShared(intent)
+        if (Build.VERSION.SDK_INT >= LOCAL_NETWORK_SDK && !granted(LOCAL_NETWORK)) askLocalNetwork.launch(LOCAL_NETWORK) else show()
+    }
+
+    private var shown = false
+
+    private fun show() {
+        if (shown) return
+        shown = true
+        setContent {
+            val state = rememberBeamState(this)
+            // Files shared to KS Beam from another app are cast like one chosen with the picker.
+            LaunchedEffect(state) {
+                for (uri in sharedFiles) {
+                    withContext(Dispatchers.IO) { runCatching { ContentMediaSource.from(contentResolver, uri) }.getOrNull() }
+                        ?.let(state::castMedia)
+                }
+            }
+            BeamApp(this, state)
+        }
+    }
+
+    // ---- Sharing to KS Beam (Android's share menu) ----------------------------------------------
+    private val sharedFiles = Channel<Uri>(Channel.UNLIMITED)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        takeShared(intent)
+    }
+
+    private fun takeShared(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+        uri?.let { sharedFiles.trySend(it) }
+    }
+
+    /** Material You on Android 12+: the interface takes its colours from the wallpaper (dark). */
+    @Composable
+    override fun colorScheme(): ColorScheme? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) dynamicDarkColorScheme(this) else null
+}
+
+/** Android 17: the permission to reach the local network (not yet named in Build.VERSION_CODES here). */
+internal const val LOCAL_NETWORK_SDK = 37
+internal const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
