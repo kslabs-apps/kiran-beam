@@ -1,3 +1,3 @@
 [submodule "ks-utility"]
 	path = ks-utility
-	url = https://github.com/kslabs-apps/ks-utility.git
+	url = https://github.com/kslabs-apps/ks-core.git

@@ -24,13 +24,20 @@ compose.desktop {
     application {
         mainClass = "com.ks.beam.windows.MainKt"
         // The running version for the updater (ks.beam.version); 0.0.0 from source never checks by itself.
-        jvmArgs("-Dks.beam.version=$versionName")
+        jvmArgs(
+            "-Dks.beam.version=$versionName",
+            "-XX:+UseG1GC",
+            "-Xms64m",
+            "-Xmx512m",
+            "-XX:MinHeapFreeRatio=20",
+            "-XX:MaxHeapFreeRatio=40",
+        )
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
             packageName = "KS Beam"
             packageVersion = installerVersion // not "packageVersion = packageVersion": that names this block's own, unset property
             description = "KS Beam: cast to TVs and projectors"
-            vendor = "KS-Suite"
+            vendor = "KS Labs"
             // jdk.accessibility: the Java Access Bridge, so Narrator and NVDA can read the window.
             modules("java.prefs", "java.desktop", "java.xml", "jdk.unsupported", "jdk.accessibility")
             windows {

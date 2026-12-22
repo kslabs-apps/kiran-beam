@@ -25,13 +25,20 @@ compose.desktop {
     application {
         mainClass = "com.ks.beam.mac.MainKt"
         // The running version for the updater (ks.beam.version); 0.0.0 from source never checks by itself.
-        jvmArgs("-Dks.beam.version=$versionName")
+        jvmArgs(
+            "-Dks.beam.version=$versionName",
+            "-XX:+UseG1GC",
+            "-Xms64m",
+            "-Xmx512m",
+            "-XX:MinHeapFreeRatio=20",
+            "-XX:MaxHeapFreeRatio=40",
+        )
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)
             packageName = "KS Beam"
             packageVersion = installerVersion // not "packageVersion = packageVersion": that names this block's own, unset property
             description = "KS Beam: cast to TVs and projectors"
-            vendor = "KS-Suite"
+            vendor = "KS Labs"
             modules("java.prefs", "java.desktop", "java.xml", "jdk.unsupported")
             macOS {
                 // KS Beam's own icon for the .app, the .dmg and the Dock (never the Kotlin logo).
