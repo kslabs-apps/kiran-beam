@@ -27,7 +27,11 @@ sealed interface BeamError {
 }
 
 /** The interface's state. Runs network work on Dispatchers.IO; [scope] is the UI's scope. */
-class BeamState(internal val platform: BeamPlatform, private val scope: CoroutineScope) {
+class BeamState(
+    internal val platform: BeamPlatform,
+    private val scope: CoroutineScope,
+    private val finder: RendererFinder = RendererFinder(),
+) {
     var renderers by mutableStateOf(emptyList<Renderer>()); private set
     var searching by mutableStateOf(false); private set
     private var chosen by mutableStateOf<Renderer?>(null)
@@ -99,7 +103,15 @@ class BeamState(internal val platform: BeamPlatform, private val scope: Coroutin
                             scope.launch { if (selected == null) selected = r }
                         }
                     }
-                    platform.searchLock().use { RendererFinder().find(onFound = report) }
+                    // The TV of the last cast is asked directly, beside the search, and chosen at once.
+                    val last = platform.settings.rememberedRenderer().takeIf { platform.extraRenderers.isEmpty() }
+                    if (last != null) launch {
+                        DeviceDescription.fetch(last.location, timeoutMs = 1500)?.takeIf { it.id == last.id }?.let { r ->
+                            report(r)
+                            scope.launch { if (selected == null) selected = r }
+                        }
+                    }
+                    platform.searchLock().use { finder.find(onFound = report) }
                 }
             } finally {
                 searching = false
@@ -114,6 +126,9 @@ class BeamState(internal val platform: BeamPlatform, private val scope: Coroutin
     fun chooseFileAndCast() {
         scope.launch { platform.pickMedia()?.let(::castMedia) }
     }
+
+    /** What a new cast has to wait for: the cast it replaces, and the thread telling its TV to stop. */
+    private class Stopping(val cast: Cast, val thread: Thread)
 
     /**
      * Casts [media] to the chosen renderer: from the file picker, a file dropped on the window, or
@@ -130,23 +145,24 @@ class BeamState(internal val platform: BeamPlatform, private val scope: Coroutin
             return
         }
         pendingMedia = null
-        // The cast being replaced is told to stop on its own thread; the new one waits for that,
-        // or the old "stop" could reach the TV after the new file has started and stop it.
-        val previous = stopCast()
+        // The cast being replaced is told to stop on its own thread. On the same TV the new one waits
+        // for that, or the old "stop" could arrive after the new file has started and stop it.
+        val previous = stopCast()?.takeIf { it.cast.renderer.id == renderer.id }
         scope.launch {
             error = null
             starting = true
             try {
                 val started = withContext(Dispatchers.IO) {
-                    previous?.join(3000)
+                    previous?.thread?.join(3000)
                     val c = Cast(renderer, media)
                     try {
-                        c.start(); c
+                        c.start(stopFirst = previous?.cast?.stopConfirmed != true); c
                     } catch (e: Exception) {
                         c.close(); throw e
                     }
                 }
                 cast = started
+                platform.settings.remember(renderer)
                 playing = true
                 position = Position(0, 0)
                 volume = null
@@ -201,9 +217,9 @@ class BeamState(internal val platform: BeamPlatform, private val scope: Coroutin
      * Stops the cast and waits up to [waitMs] for the TV to be told, for when the app is quitting:
      * the process would otherwise end before the TV hears "stop" and keep reading a closed server.
      */
-    fun stopBeforeExit(waitMs: Long = 2000) { stopCast()?.join(waitMs) }
+    fun stopBeforeExit(waitMs: Long = 2000) { stopCast()?.thread?.join(waitMs) }
 
-    private fun stopCast(): Thread? {
+    private fun stopCast(): Stopping? {
         poll?.cancel()
         poll = null
         lock?.close()
@@ -213,7 +229,7 @@ class BeamState(internal val platform: BeamPlatform, private val scope: Coroutin
         playing = false
         volume = null
         // Not on [scope]: stop() also runs while the interface's scope is being cancelled.
-        return Thread({ runCatching { c.close() } }, "ks-beam-stop").apply { start() }
+        return Stopping(c, Thread({ runCatching { c.close() } }, "ks-beam-stop").apply { start() })
     }
 
     private fun control(action: (Cast) -> Unit) {

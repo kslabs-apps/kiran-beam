@@ -11,14 +11,21 @@ import java.util.concurrent.CopyOnWriteArrayList
  * A DLNA renderer for tests: serves a device description and records the SOAP actions it gets.
  * [faultFor] makes an action answer with a UPnP error code.
  */
-class FakeRenderer(private val faultFor: Map<String, Int> = emptyMap()) : AutoCloseable {
+class FakeRenderer(
+    private val faultFor: Map<String, Int> = emptyMap(),
+    private val id: String = "uuid:1234-abcd",
+    /** How long the TV takes to answer each control action, and to hand out its description. */
+    private val actionDelayMs: Long = 0,
+    private val descriptionDelayMs: Long = 0,
+) : AutoCloseable {
     val actions = CopyOnWriteArrayList<Pair<String, String>>() // action to request body
     private val http = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
     val location: String get() = "http://127.0.0.1:${http.address.port}/desc.xml"
 
     init {
         http.createContext("/desc.xml") { ex ->
-            val body = DESCRIPTION.toByteArray()
+            Thread.sleep(descriptionDelayMs)
+            val body = DESCRIPTION.replace("uuid:1234-abcd", id).toByteArray()
             ex.sendResponseHeaders(200, body.size.toLong())
             ex.responseBody.use { it.write(body) }
         }
@@ -26,6 +33,7 @@ class FakeRenderer(private val faultFor: Map<String, Int> = emptyMap()) : AutoCl
             val soapAction = ex.requestHeaders.getFirst("SOAPACTION").orEmpty().trim('"')
             val action = soapAction.substringAfter('#')
             actions += action to ex.requestBody.readBytes().decodeToString()
+            Thread.sleep(actionDelayMs)
             val code = faultFor[action]
             val (status, body) = if (code != null) {
                 500 to envelope("<s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail>" +
@@ -95,8 +103,10 @@ class FakeRenderer(private val faultFor: Map<String, Int> = emptyMap()) : AutoCl
     }
 }
 
-/** Answers one SSDP M-SEARCH with a reply pointing at [location]; records the request. */
-class FakeSsdpResponder(private val location: String) : AutoCloseable {
+/** Answers an SSDP M-SEARCH with one reply for each of [devices] (USN device part to description address); records the request. */
+class FakeSsdpResponder(private val devices: List<Pair<String, String>>) : AutoCloseable {
+    constructor(location: String) : this(listOf("uuid:1234-abcd" to location))
+
     private val socket = DatagramSocket(InetSocketAddress(InetAddress.getLoopbackAddress(), 0))
     val address: InetSocketAddress get() = InetSocketAddress(InetAddress.getLoopbackAddress(), socket.localPort)
     @Volatile var lastRequest: String = ""
@@ -107,10 +117,12 @@ class FakeSsdpResponder(private val location: String) : AutoCloseable {
             val p = DatagramPacket(buf, buf.size)
             runCatching { socket.receive(p) }.onFailure { return@Thread }
             lastRequest = String(p.data, 0, p.length)
-            val reply = ("HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nEXT:\r\nLOCATION: $location\r\n" +
-                "ST: urn:schemas-upnp-org:service:AVTransport:1\r\n" +
-                "USN: uuid:1234-abcd::urn:schemas-upnp-org:service:AVTransport:1\r\n\r\n").toByteArray()
-            socket.send(DatagramPacket(reply, reply.size, p.socketAddress))
+            for ((id, location) in devices) {
+                val reply = ("HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nEXT:\r\nLOCATION: $location\r\n" +
+                    "ST: urn:schemas-upnp-org:service:AVTransport:1\r\n" +
+                    "USN: $id::urn:schemas-upnp-org:service:AVTransport:1\r\n\r\n").toByteArray()
+                runCatching { socket.send(DatagramPacket(reply, reply.size, p.socketAddress)) }
+            }
         }
     }.apply { isDaemon = true; start() }
 

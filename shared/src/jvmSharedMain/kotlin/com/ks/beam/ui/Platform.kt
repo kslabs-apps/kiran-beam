@@ -4,6 +4,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import com.ks.beam.core.MediaSource
 import com.ks.beam.core.Position
+import com.ks.beam.core.Renderer
 
 /** Saved settings: java.util.prefs on desktop, SharedPreferences on Android. */
 interface SettingsStore {
@@ -120,3 +121,20 @@ fun resolveLanguage(choice: LanguageChoice, preferred: List<String>): String = w
 private const val LANGUAGE_KEY = "language"
 fun SettingsStore.languageChoice(): LanguageChoice = LanguageChoice.parse(getString(LANGUAGE_KEY))
 fun SettingsStore.setLanguageChoice(choice: LanguageChoice) = putString(LANGUAGE_KEY, choice.saved)
+
+/** The TV of the last cast: its id and the address its description was read from. */
+internal data class RememberedRenderer(val id: String, val location: String)
+
+private const val LAST_TV_KEY = "lastRenderer"
+private const val LAST_TV_ID_KEY = "lastRendererId"
+
+internal fun SettingsStore.rememberedRenderer(): RememberedRenderer? {
+    val location = getString(LAST_TV_KEY)?.takeIf { it.startsWith("http://") } ?: return null
+    return RememberedRenderer(getString(LAST_TV_ID_KEY)?.takeIf { it.isNotEmpty() } ?: return null, location)
+}
+
+internal fun SettingsStore.remember(renderer: Renderer) {
+    if (renderer.location.isEmpty() || rememberedRenderer() == RememberedRenderer(renderer.id, renderer.location)) return
+    putString(LAST_TV_KEY, renderer.location)
+    putString(LAST_TV_ID_KEY, renderer.id)
+}

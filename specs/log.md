@@ -1,3 +1,7 @@
+# 2026-12-23
+
+* **Update**: a cast starts faster ([Casting](casting.md)): the last TV is asked directly and chosen while the search still runs, device descriptions are read side by side, and replacing a cast sends one `Stop` instead of two and never waits for another TV. The owner unpaused KS Beam for these changes only.
+
 # 2026-11-27
 
 * **Update**: [Releases](releases.md) follow the suite's new rule "DEV, test, approval, production" (KS-Suite 6170b83): DEV builds are rehearsals on `dev`, a production tag needs the owner's approval for KS Beam and that platform, a new ks-utility version never starts a release, and release notes record the ks-utility version. `v1.7.2` was the initial-rollout release.

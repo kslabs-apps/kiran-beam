@@ -20,6 +20,8 @@ data class Renderer(
     /** Absolute control URL of the RenderingControl service (the TV's volume); null when it has none. */
     val renderingControlUrl: String? = null,
     val renderingControlType: String? = null,
+    /** The address of its device description, to find it again without a search; empty when unknown. */
+    val location: String = "",
 ) {
     /** The renderer's host, used to pick the local interface that reaches it. */
     val host: String get() = URI(avTransportUrl).host
@@ -59,6 +61,7 @@ object DeviceDescription {
                 avTransportType = avt.second,
                 renderingControlUrl = rc?.first,
                 renderingControlType = rc?.second,
+                location = location,
             )
         }
         return null

@@ -13,7 +13,8 @@ Code: `shared/src/jvmSharedMain/kotlin/com/ks/beam/core/`. Standards: UPnP Devic
 
 - Send an SSDP `M-SEARCH` to `239.255.255.250:1900` with `ST: urn:schemas-upnp-org:service:AVTransport:1` and `MX: 2`, from every IPv4 network interface that is up, not loopback and supports multicast, twice (UDP may drop one).
 - Collect the unicast replies for 3 seconds. Each reply's `LOCATION` header names the device description; replies with the same `USN` device part are one device.
-- Fetch each description (`DeviceDescription.parse`): `friendlyName`, `manufacturer`, `modelName`, `UDN`, and the `controlURL` of the `AVTransport` service, resolved against `URLBase` or the description's address. Devices without an `AVTransport` service are skipped. The parser refuses DOCTYPE declarations and does not expand entities.
+- Fetch each description (`DeviceDescription.parse`): `friendlyName`, `manufacturer`, `modelName`, `UDN`, and the `controlURL` of the `AVTransport` service, resolved against `URLBase` or the description's address. Up to 8 are read side by side, and each device is listed as soon as its own is read, so a slow device does not hold up the others; the search waits at most 3 seconds after its end for the last ones. Devices without an `AVTransport` service are skipped. The parser refuses DOCTYPE declarations and does not expand entities.
+- **The last TV:** when a cast starts, its TV's `UDN` and description address are saved in the app's settings. The next search also asks that address directly (1.5 seconds to connect, 1.5 to answer) and chooses the TV as soon as it answers with the same `UDN`, unless the user has chosen one already. A file that waits for a TV is then cast to it, as when only one TV is found. If the address has changed, the search finds the TV as before. Not used with a test renderer (`extraRenderers`).
 - Android needs a Wi-Fi multicast lock while searching (`CHANGE_WIFI_MULTICAST_STATE`), released when the search ends.
 
 ## 2. Serve the file (`MediaServer`)
@@ -52,7 +53,7 @@ SOAP 1.1 POSTs to the control URL, `SOAPACTION: "<serviceType>#<Action>"`, `Inst
 ### Reliability
 
 - A SOAP request that fails at the connection level (often a kept-alive connection the TV already closed) is sent once more; the TV refusing an action (a UPnP error) is not retried.
-- When a new file replaces a running cast, the old cast's `Stop` is sent and finished before the new file's `SetAVTransportURI`, so a late `Stop` never stops the new file.
+- When a new file replaces a running cast on the same TV, the old cast's `Stop` is sent and finished (3 seconds at most) before the new file's `SetAVTransportURI`, so a late `Stop` never stops the new file. When the TV confirmed that `Stop`, no second one is sent. A cast that moves to another TV does not wait for the first.
 
 ## 4. Formats
 

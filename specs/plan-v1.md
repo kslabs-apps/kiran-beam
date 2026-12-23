@@ -17,7 +17,7 @@ tags: [plan, milestones]
 
 ## Milestone 2: everyday use
 
-- Photo slideshows and a queue of files, remembered last renderer, volume (`RenderingControl`), a notification with controls on Android while casting, casting from other apps through Android's share menu.
+- Photo slideshows and a queue of files, remembered last renderer (built: [Casting](casting.md), section 1), volume (`RenderingControl`), a notification with controls on Android while casting, casting from other apps through Android's share menu.
 - The receiver keeps running in the background (a foreground service) and can be started from the TV's cast menu.
 
 ## Milestone 3: screen mirroring
