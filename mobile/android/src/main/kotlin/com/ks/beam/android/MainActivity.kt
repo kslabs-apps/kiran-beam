@@ -6,7 +6,9 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
+import android.graphics.Color
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,8 +38,9 @@ class MainActivity : ComponentActivity(), BeamPlatform {
     private var pending: CompletableDeferred<MediaSource?>? = null
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val result = uri?.let { runCatching { ContentMediaSource.from(contentResolver, it) }.getOrNull() }
-        pending?.complete(result)
+        runCatching { uri?.let { ContentMediaSource.from(contentResolver, it) } }
+            .onSuccess { pending?.complete(it) }
+            .onFailure { pending?.completeExceptionally(it) }
         pending = null
     }
 
@@ -99,7 +102,9 @@ class MainActivity : ComponentActivity(), BeamPlatform {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // The interface is always dark, so the system's icons are always light, also in the light theme.
+        val bars = SystemBarStyle.dark(Color.TRANSPARENT)
+        enableEdgeToEdge(bars, bars)
         takeShared(intent)
         if (Build.VERSION.SDK_INT >= LOCAL_NETWORK_SDK && !granted(LOCAL_NETWORK)) askLocalNetwork.launch(LOCAL_NETWORK) else show()
     }
@@ -114,8 +119,7 @@ class MainActivity : ComponentActivity(), BeamPlatform {
             // Files shared to KS Beam from another app are cast like one chosen with the picker.
             LaunchedEffect(state) {
                 for (uri in sharedFiles) {
-                    withContext(Dispatchers.IO) { runCatching { ContentMediaSource.from(contentResolver, uri) }.getOrNull() }
-                        ?.let(state::castMedia)
+                    state.castFrom { withContext(Dispatchers.IO) { ContentMediaSource.from(contentResolver, uri) } }
                 }
             }
             BeamApp(this, state)

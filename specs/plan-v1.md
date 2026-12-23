@@ -20,12 +20,15 @@ tags: [plan, milestones]
 - Photo slideshows and a queue of files, remembered last renderer (built: [Casting](casting.md), section 1), volume (`RenderingControl`), a notification with controls on Android while casting, casting from other apps through Android's share menu.
 - The receiver keeps running in the background (a foreground service) and can be started from the TV's cast menu.
 
-## Found on the projector, not built (2026-12-23)
+## Found in the device tests, not built (2026-12-23)
 
 - **Volume slider and accessibility:** setting the slider through macOS accessibility changes nothing, while the arrow keys and a drag do. Check with VoiceOver and by hand; if it is Compose's limit, add "louder" and "quieter" actions as the position slider has for seeking.
 - **First cast to a new TV** still waits for the whole 3-second search when only one TV answers. Try choosing it about 1 second after the first answer, when no other TV has answered.
-- **"Forward 10 seconds"** breaks into two lines in the Mac window's normal width.
+- **"Forward 10 seconds"** and "Back 10 seconds" break into two lines on the phone, in Hindi too, and "Forward 10 seconds" in the Mac window's normal width.
 - **Name:** the window, the package and the installers still say "KS Beam", not Kiran Beam.
+- **Locks after the end of a file:** the projector reports `PAUSED_PLAYBACK` at the end, so the cast stays open and the phone keeps its wake lock and Wi-Fi locks (up to 6 hours) until "Stop casting". Release them some minutes after the end or a pause.
+- **Local network question (Android 17):** it appears before the app's first screen. Show the screen first and ask with a reason.
+- **DEV id:** debug builds use the production id `com.ks.beam`; the suite's device tests need `com.ks.beam.dev`. The phone test used a Gradle init script for it.
 - **Updater:** still the app's own GitHub updater; the other apps use ks-core's shared one.
 
 ## Milestone 3: screen mirroring

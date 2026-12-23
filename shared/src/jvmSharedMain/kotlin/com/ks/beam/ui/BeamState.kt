@@ -11,6 +11,7 @@ import com.ks.beam.core.Position
 import com.ks.beam.core.Renderer
 import com.ks.beam.core.RendererFinder
 import com.ks.beam.core.UpnpException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,6 +22,7 @@ import kotlinx.coroutines.withContext
 
 sealed interface BeamError {
     data object Unsupported : BeamError
+    data object Unreadable : BeamError
     data object NoResponse : BeamError
     data class Format(val code: Int) : BeamError
     data class Refused(val code: Int) : BeamError
@@ -124,7 +126,7 @@ class BeamState(
     }
 
     fun chooseFileAndCast() {
-        scope.launch { platform.pickMedia()?.let(::castMedia) }
+        scope.launch { castFrom(platform::pickMedia) }
     }
 
     /** What a new cast has to wait for: the cast it replaces, and the thread telling its TV to stop. */
@@ -143,6 +145,19 @@ class BeamState(
      * Casts [media] to the chosen renderer: from the file picker, a file dropped on the window, or
      * one opened with KS Beam. With no renderer chosen yet it waits in [pendingMedia].
      */
+    /** Casts the file [open] gives (null: the user chose none), or says that it could not be opened. */
+    suspend fun castFrom(open: suspend () -> MediaSource?) {
+        val media = try {
+            open()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = BeamError.Unreadable
+            null
+        }
+        media?.let(::castMedia)
+    }
+
     fun castMedia(media: MediaSource) {
         if (!Mime.isSupported(media.mimeType)) {
             error = BeamError.Unsupported

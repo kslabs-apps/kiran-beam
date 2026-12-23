@@ -8,6 +8,7 @@ import com.ks.beam.core.MediaSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.cancel
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -93,6 +94,16 @@ class CastLockTest {
                 scope.cancel()
             }
         }
+    }
+
+    // issue: BM-006
+    @Test fun aFileThatCannotBeOpenedIsReported() = runBlocking {
+        val state = BeamState(TestPlatform(), CoroutineScope(Dispatchers.Default))
+        state.castFrom { throw SecurityException("no access") }
+        assertEquals(BeamError.Unreadable, state.error)
+        state.error = null
+        state.castFrom { null } // the picker was closed without a choice
+        assertEquals(null, state.error)
     }
 
     @Test fun anUnsupportedFileIsRefused() {
