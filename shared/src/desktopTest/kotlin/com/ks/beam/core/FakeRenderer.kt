@@ -73,6 +73,13 @@ class FakeRenderer(
     }
 
     @Volatile private var lastState = "PLAYING"
+
+    /** Where in the 0:01:40 file the TV is. */
+    @Volatile var relTime = "0:00:42"
+
+    /** The file has played to its end: the TV reports [state] there. */
+    fun finish(state: String) { relTime = "0:01:40"; lastState = state }
+
     @Volatile private var slipsBackAt = 0L
     val transportState: String
         get() = if (slipsBackAt in 1..System.currentTimeMillis()) "PAUSED_PLAYBACK" else lastState
@@ -81,7 +88,7 @@ class FakeRenderer(
     @Volatile var volume = 30
 
     private fun responseArgs(action: String) = when (action) {
-        "GetPositionInfo" -> "<Track>1</Track><TrackDuration>0:01:40</TrackDuration><RelTime>0:00:42</RelTime>"
+        "GetPositionInfo" -> "<Track>1</Track><TrackDuration>0:01:40</TrackDuration><RelTime>$relTime</RelTime>"
         "GetTransportInfo" -> "<CurrentTransportState>$transportState</CurrentTransportState><CurrentTransportStatus>OK</CurrentTransportStatus>"
         else -> ""
     }

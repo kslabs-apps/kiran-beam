@@ -136,4 +136,50 @@ class CastLockTest {
             }
         }
     }
+
+    private fun whileCasting(restAfterPauseMs: Long, restAfterEndMs: Long, test: (BeamState, FakeRenderer, CastSession) -> Unit) {
+        FakeRenderer().use { tv ->
+            val platform = TestPlatform()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val state = BeamState(platform, scope, restAfterPauseMs = restAfterPauseMs, restAfterEndMs = restAfterEndMs)
+                state.selected = assertNotNull(DeviceDescription.fetch(tv.location))
+                state.chooseFileAndCast()
+                assertTrue(waitFor { platform.session != null && state.cast != null }, "cast did not start: ${state.error}")
+                test(state, tv, platform.session!!)
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    // issue: BM-008
+    @Test fun theDeviceMayRestAfterTheEndOfTheFile() = listOf("PAUSED_PLAYBACK", "STOPPED").forEach { atEnd ->
+        whileCasting(restAfterPauseMs = 60_000, restAfterEndMs = 1_500) { _, tv, session ->
+            Thread.sleep(2_500) // longer than the rest time: a TV that plays keeps the device awake
+            assertTrue(session.keepAwake, "playing")
+            tv.finish(atEnd)
+            assertTrue(waitFor { !session.keepAwake }, "still awake after the end ($atEnd)")
+            session.seekTo(0) // a control wakes it at once
+            assertTrue(session.keepAwake, "after a control")
+        }
+    }
+
+    // issue: BM-008
+    @Test fun theDeviceMayRestAfterALongPauseAndWakesWhenTheTvPlaysAgain() =
+        whileCasting(restAfterPauseMs = 1_500, restAfterEndMs = 100) { _, tv, session ->
+            session.togglePlay()
+            assertTrue(waitFor { tv.transportState == "PAUSED_PLAYBACK" })
+            assertTrue(session.keepAwake, "a short pause counts as playing")
+            assertTrue(waitFor { !session.keepAwake }, "still awake after a long pause")
+            tv.finish("PLAYING") // the TV's own remote
+            assertTrue(waitFor { session.keepAwake }, "the TV plays again")
+        }
+
+    // issue: BM-008
+    @Test fun theDeviceMayRestWhenTheTvIsSwitchedOff() =
+        whileCasting(restAfterPauseMs = 1_500, restAfterEndMs = 100) { _, tv, session ->
+            tv.close()
+            assertTrue(waitFor { !session.keepAwake }, "still awake for a TV that is gone")
+        }
 }

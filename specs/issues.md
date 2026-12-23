@@ -11,6 +11,7 @@ Rules: [Issue tracking and regression tests](https://github.com/kumasumit/KS-Sui
 
 | ID | Found | Platform | Issue | Status | Fixed in | Test |
 |---|---|---|---|---|---|---|
+| BM-008 | 2026-12-23 --:-- | Phone | After a video ended, was paused, or the TV was switched off, the phone kept its wake lock and Wi-Fi locks for up to 6 hours, until "Stop casting". | fixed | next version | `CastLockTest.theDeviceMayRestAfterTheEndOfTheFile`, `theDeviceMayRestAfterALongPauseAndWakesWhenTheTvPlaysAgain`, `theDeviceMayRestWhenTheTvIsSwitchedOff` |
 | BM-007 | 2026-12-23 --:-- | Phone | With the phone in the light theme, the clock and battery icons were black on the app's dark background. | manual | next version | Seen on a Pixel, Android 17, in the light theme: the icons are light |
 | BM-006 | 2026-12-23 --:-- | Phone | A shared or chosen file that could not be opened was dropped without a message. | fixed | next version | `CastLockTest.aFileThatCannotBeOpenedIsReported` |
 | BM-005 | 2026-12-23 --:-- | All | `main` did not compile with ks-core v0.35.0, which no longer has `AppUpdate.STARTUP_DELAY_MS` and `RECHECK_EVERY_MS`. Nothing reported it, because GitHub Actions is off for this repository. | fixed | next version | `GitHubUpdaterTest` (it compiles against the pinned ks-core) |

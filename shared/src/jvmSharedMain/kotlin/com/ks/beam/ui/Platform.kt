@@ -66,6 +66,8 @@ interface CastSession {
     val labels: CastLabels
     /** The TV's volume, 0 to 100; null when it has no volume control. */
     val volume: Int?
+    /** False once the TV has not played for a while: the device may sleep until it does again. */
+    val keepAwake: Boolean get() = true
     fun setVolume(level: Int)
     fun togglePlay()
     fun seekBy(delta: Long)

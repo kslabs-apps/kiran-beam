@@ -33,6 +33,9 @@ class BeamState(
     internal val platform: BeamPlatform,
     private val scope: CoroutineScope,
     private val finder: RendererFinder = RendererFinder(),
+    /** How long the device is kept awake for a TV that is paused or does not answer, and for one that has finished. */
+    private val restAfterPauseMs: Long = 10 * 60_000L,
+    private val restAfterEndMs: Long = 30_000L,
 ) {
     var renderers by mutableStateOf(emptyList<Renderer>()); private set
     var searching by mutableStateOf(false); private set
@@ -63,6 +66,12 @@ class BeamState(
     private var poll: Job? = null
     private var lock: CastLock? = null
 
+    /** When the TV last played or the user last used a control, and whether the file has ended since. */
+    private var activeAt = 0L
+    private var ended = false
+    private fun now() = System.nanoTime() / 1_000_000
+    private fun active() { activeAt = now(); ended = false }
+
     /** The control labels for OS media controls, set by the interface in its language. */
     var labels: CastLabels = CastLabels()
         set(value) {
@@ -78,6 +87,7 @@ class BeamState(
         override val position get() = this@BeamState.position
         override val labels get() = this@BeamState.labels
         override val volume get() = this@BeamState.volume
+        override val keepAwake get() = now() - activeAt < if (ended) restAfterEndMs else restAfterPauseMs
         override fun setVolume(level: Int) = this@BeamState.setVolume(level)
         override fun togglePlay() = this@BeamState.togglePlay()
         override fun seekBy(delta: Long) = this@BeamState.seekBy(delta)
@@ -200,6 +210,7 @@ class BeamState(
                 playing = true
                 position = Position(0, 0)
                 volume = null
+                active()
                 lock = platform.castLock(session)
                 startPolling(c)
                 if (c.hasVolume) {
@@ -219,6 +230,7 @@ class BeamState(
     fun togglePlay() {
         if (cast == null) return
         playing = !playing
+        active()
         lock?.changed()
         val play = playing
         control { c -> if (play) c.play() else c.pause() }
@@ -231,6 +243,7 @@ class BeamState(
         if (volume == null) return
         val target = level.coerceIn(0, 100)
         volume = target
+        active()
         lock?.changed()
         control { it.setVolume(target) }
     }
@@ -241,6 +254,7 @@ class BeamState(
         val max = position.durationSeconds.takeIf { it > 0 } ?: Long.MAX_VALUE
         val target = seconds.coerceIn(0, max)
         position = position.copy(seconds = target)
+        active()
         lock?.changed()
         control { it.seek(target) }
     }
@@ -298,6 +312,9 @@ class BeamState(
                 result.onSuccess { (p, state) ->
                     failures = 0
                     position = p
+                    // A finished file: some TVs stop, others (Whale OS) report a pause at the end.
+                    if (state == "PLAYING" || state == "TRANSITIONING") active()
+                    else ended = state != "PAUSED_PLAYBACK" || (p.durationSeconds > 0 && p.seconds >= p.durationSeconds - 1)
                     when (state) {
                         "PLAYING", "TRANSITIONING" -> playing = true
                         "PAUSED_PLAYBACK" -> playing = false
@@ -307,6 +324,7 @@ class BeamState(
                     lock?.changed()
                 }.onFailure {
                     if (++failures >= 5) error = BeamError.NoResponse
+                    lock?.changed()
                 }
                 delay(1000)
             }
