@@ -37,7 +37,7 @@ concurrency:
 
 jobs:
   release:
-    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@main
+    uses: kslabs-apps/ks-core/.github/workflows/kotlin-app-release.yml@release
     permissions:
       contents: write
       id-token: write
