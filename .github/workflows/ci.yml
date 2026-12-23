@@ -46,7 +46,7 @@ jobs:
 
   # The desktop tests on Windows, then the .msi: built, installed silently, uninstalled.
   windows:
-    runs-on: ${{ (vars.KS_RELEASE_RUNNERS == 'self-hosted' && github.actor == 'kumasumit' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","Windows","X64"]') || 'windows-2025' }}
+    runs-on: windows-2025
     defaults:
       run:
         shell: bash
