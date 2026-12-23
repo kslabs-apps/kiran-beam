@@ -65,6 +65,6 @@ The renderer decodes the file, so what plays depends on the TV. KS Beam sends th
 
 | Renderer | Tested | Result |
 |---|---|---|
-| Whale OS projector (Zeasn "AV Renderer Device") | 2026-12-23, from macOS | It answered the search only while switched on and on the same Wi-Fi. MP4 (H.264, HEVC) and MKV (H.264) videos, WebM (VP9) and MP3 were accepted and reported `PLAYING`; a JPEG photo was accepted and reported `PAUSED_PLAYBACK`. Pause, play, seek and volume work. Its `GetProtocolInfo` names only MPEG and WMV, so that list must not be used to refuse files. What was visible and audible was not checked by a person. |
+| Whale OS projector (Zeasn "AV Renderer Device") | 2026-12-23, from macOS | It answered the search only while switched on and on the same Wi-Fi. MP4 (H.264, HEVC) and MKV (H.264) videos, WebM (VP9) and MP3 were accepted and reported `PLAYING`; a JPEG photo was accepted and reported `PAUSED_PLAYBACK`. Pause, play, seek and volume work. Its `GetProtocolInfo` names only MPEG and WMV, so that list must not be used to refuse files. The owner saw the picture and heard the sound of the test videos. |
 
 Times on it, from launching the Mac app to `PLAYING`, 6 runs each, with the file handed over 1.2 seconds after the launch: 3.9 to 4.2 seconds for a TV that is not remembered, 1.4 to 1.5 seconds for the last TV. Replacing a file: 0.2 to 0.6 seconds, 10 runs. Quitting ended in `STOPPED` in all 18 runs with the final behaviour, half of them while the cast was starting.
