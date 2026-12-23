@@ -61,12 +61,15 @@ class Cast(
 
     /** True once [close] ran and the renderer answered its "stop". */
     @Volatile var stopConfirmed = false; private set
+    private var closed = false
 
     /**
      * Loads the file on the renderer and starts it. [stopFirst] is false only when the renderer has
-     * just confirmed a "stop" ([stopConfirmed] of the cast this one replaces).
+     * just confirmed a "stop" ([stopConfirmed] of the cast this one replaces). [close] waits for a
+     * start that is under way, so its "stop" is the last command; after [close] nothing starts.
      */
-    fun start(stopFirst: Boolean = true) {
+    @Synchronized fun start(stopFirst: Boolean = true) {
+        check(!closed) { "The cast was stopped before it started" }
         // Some renderers refuse a new address while playing; stopping first is harmless.
         if (stopFirst) runCatching { transport.stop() }
         transport.setUri(url, Didl.item(media.name, url, media.mimeType, media.length))
@@ -80,8 +83,36 @@ class Cast(
     fun state(): String = transport.state()
 
     /** Stops the renderer (best effort) and the file server. */
-    override fun close() {
+    @Synchronized override fun close() {
+        closed = true
         stopConfirmed = runCatching { transport.stop() }.isSuccess
         server.close()
+    }
+
+    /** Ends a cast that never reached the renderer: only the file server. */
+    fun discard() = server.close()
+
+    /**
+     * [close] when no other file follows on this renderer. Some (Whale OS projectors) report
+     * "stopped" and a third of a second later play or pause again, so the renderer is watched for a
+     * moment and told once more if it does. Ends early when [followed] is set.
+     */
+    fun closeForGood() {
+        close()
+        repeat(WATCH_CHECKS) {
+            Thread.sleep(WATCH_EVERY_MS)
+            if (followed) return
+            val state = runCatching { transport.state() }.getOrNull() ?: return
+            if (state in STILL_SHOWING && !followed) runCatching { transport.stop() }
+        }
+    }
+
+    /** Set when a new cast to the same renderer waits for this one to be out of the way. */
+    @Volatile var followed = false
+
+    private companion object {
+        const val WATCH_CHECKS = 4
+        const val WATCH_EVERY_MS = 200L
+        val STILL_SHOWING = setOf("PLAYING", "PAUSED_PLAYBACK")
     }
 }

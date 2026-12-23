@@ -130,6 +130,15 @@ class BeamState(
     /** What a new cast has to wait for: the cast it replaces, and the thread telling its TV to stop. */
     private class Stopping(val cast: Cast, val thread: Thread)
 
+    /** The cast stopped last on each TV, by the TV's id; the TV may not have been told yet. */
+    private val stopping = mutableMapOf<String, Stopping>()
+
+    /** The cast that is starting: the TV may already play it although [cast] is not set yet. */
+    private var opening: Cast? = null
+
+    /** Counts casts and stops, so that a start overtaken by a newer one changes nothing. */
+    private var turn = 0
+
     /**
      * Casts [media] to the chosen renderer: from the file picker, a file dropped on the window, or
      * one opened with KS Beam. With no renderer chosen yet it waits in [pendingMedia].
@@ -145,39 +154,49 @@ class BeamState(
             return
         }
         pendingMedia = null
-        // The cast being replaced is told to stop on its own thread. On the same TV the new one waits
-        // for that, or the old "stop" could arrive after the new file has started and stop it.
-        val previous = stopCast()?.takeIf { it.cast.renderer.id == renderer.id }
+        // A cast is told to stop on its own thread. On the same TV the new one waits for that, also when
+        // the user stopped it just before, or the "stop" could arrive after the new file and stop it.
+        val replaced = stopCast(next = renderer)
+        val previous = stopping[renderer.id]
+        previous?.cast?.followed = true
+        val mine = turn
         scope.launch {
+            if (mine != turn) return@launch
             error = null
             starting = true
             try {
-                val started = withContext(Dispatchers.IO) {
+                val c = withContext(Dispatchers.IO) {
                     previous?.thread?.join(3000)
-                    val c = Cast(renderer, media)
+                    Cast(renderer, media)
+                }
+                if (mine != turn) return@launch c.discard()
+                opening = c
+                withContext(Dispatchers.IO) {
                     try {
-                        c.start(stopFirst = previous?.cast?.stopConfirmed != true); c
+                        c.start(stopFirst = previous == null || previous !== replaced || !previous.cast.stopConfirmed)
                     } catch (e: Exception) {
                         c.close(); throw e
                     }
                 }
-                cast = started
+                if (mine != turn) return@launch // stopped or replaced meanwhile, which closed it
+                opening = null
+                cast = c
                 platform.settings.remember(renderer)
                 playing = true
                 position = Position(0, 0)
                 volume = null
                 lock = platform.castLock(session)
-                startPolling(started)
-                if (started.hasVolume) {
-                    volume = runCatching { withContext(Dispatchers.IO) { started.volume() } }.getOrNull()
+                startPolling(c)
+                if (c.hasVolume) {
+                    volume = runCatching { withContext(Dispatchers.IO) { c.volume() } }.getOrNull()
                     lock?.changed()
                 }
             } catch (e: UpnpException) {
-                error = if (e.code == 714) BeamError.Format(e.code) else BeamError.Refused(e.code)
+                if (mine == turn) error = if (e.code == 714) BeamError.Format(e.code) else BeamError.Refused(e.code)
             } catch (e: Exception) {
-                error = BeamError.NoResponse
+                if (mine == turn) error = BeamError.NoResponse
             } finally {
-                starting = false
+                if (mine == turn) { opening = null; starting = false }
             }
         }
     }
@@ -217,19 +236,29 @@ class BeamState(
      * Stops the cast and waits up to [waitMs] for the TV to be told, for when the app is quitting:
      * the process would otherwise end before the TV hears "stop" and keep reading a closed server.
      */
-    fun stopBeforeExit(waitMs: Long = 2000) { stopCast()?.thread?.join(waitMs) }
+    fun stopBeforeExit(waitMs: Long = 2000) {
+        stopCast()
+        val end = System.nanoTime() + waitMs * 1_000_000
+        stopping.values.forEach { it.thread.join(((end - System.nanoTime()) / 1_000_000).coerceAtLeast(1)) }
+    }
 
-    private fun stopCast(): Stopping? {
+    /** Ends the running cast, or the one that is starting; [next] is the TV of the file that follows, if one does. */
+    private fun stopCast(next: Renderer? = null): Stopping? {
         poll?.cancel()
         poll = null
         lock?.close()
         lock = null
-        val c = cast ?: return null
+        turn++
+        starting = false
+        val c = cast ?: opening ?: return null
         cast = null
+        opening = null
         playing = false
         volume = null
         // Not on [scope]: stop() also runs while the interface's scope is being cancelled.
-        return Stopping(c, Thread({ runCatching { c.close() } }, "ks-beam-stop").apply { start() })
+        val sameTv = next?.id == c.renderer.id
+        val thread = Thread({ runCatching { if (sameTv) c.close() else c.closeForGood() } }, "ks-beam-stop")
+        return Stopping(c, thread.apply { start() }).also { stopping[c.renderer.id] = it }
     }
 
     private fun control(action: (Cast) -> Unit) {

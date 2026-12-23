@@ -53,8 +53,18 @@ SOAP 1.1 POSTs to the control URL, `SOAPACTION: "<serviceType>#<Action>"`, `Inst
 ### Reliability
 
 - A SOAP request that fails at the connection level (often a kept-alive connection the TV already closed) is sent once more; the TV refusing an action (a UPnP error) is not retried.
-- When a new file replaces a running cast on the same TV, the old cast's `Stop` is sent and finished (3 seconds at most) before the new file's `SetAVTransportURI`, so a late `Stop` never stops the new file. When the TV confirmed that `Stop`, no second one is sent. A cast that moves to another TV does not wait for the first.
+- When a new file replaces a running cast on the same TV, the old cast's `Stop` is sent and finished (3 seconds at most) before the new file's `SetAVTransportURI`, so a late `Stop` never stops the new file. When the TV confirmed that `Stop`, no second one is sent. A cast that moves to another TV does not wait for the first. The same wait applies to a file cast right after "Stop casting".
+- When no file follows, the TV is watched for 0.8 seconds after `Stop` (every 0.2 seconds) and told again if it still plays or is paused: Whale OS projectors can report `STOPPED` and slip back.
+- A cast that is still starting can be stopped or replaced: its `Stop` is sent after its last start command, and the newest file wins.
 
 ## 4. Formats
 
 The renderer decodes the file, so what plays depends on the TV. KS Beam sends the file as it is (no transcoding) with a MIME type from its extension: mp4, m4v, mkv, webm, mov, avi, ts for video; mp3, m4a, aac, flac, wav, ogg for audio; jpg, png, gif, webp for photos. MP4 (H.264, AAC) and MP3 play on nearly every TV.
+
+## Tested renderers
+
+| Renderer | Tested | Result |
+|---|---|---|
+| Whale OS projector (Zeasn "AV Renderer Device") | 2026-12-23, from macOS | It answered the search only while switched on and on the same Wi-Fi. MP4 (H.264, HEVC) and MKV (H.264) videos, WebM (VP9) and MP3 were accepted and reported `PLAYING`; a JPEG photo was accepted and reported `PAUSED_PLAYBACK`. Pause, play, seek and volume work. Its `GetProtocolInfo` names only MPEG and WMV, so that list must not be used to refuse files. What was visible and audible was not checked by a person. |
+
+Times on it, from launching the Mac app to `PLAYING`, 6 runs each, with the file handed over 1.2 seconds after the launch: 3.9 to 4.2 seconds for a TV that is not remembered, 1.4 to 1.5 seconds for the last TV. Replacing a file: 0.2 to 0.6 seconds, 10 runs. Quitting ended in `STOPPED` in all 18 runs with the final behaviour, half of them while the cast was starting.

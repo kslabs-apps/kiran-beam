@@ -11,3 +11,8 @@ Rules: [Issue tracking and regression tests](https://github.com/kumasumit/KS-Sui
 
 | ID | Found | Platform | Issue | Status | Fixed in | Test |
 |---|---|---|---|---|---|---|
+| BM-005 | 2026-12-23 --:-- | All | `main` did not compile with ks-core v0.35.0, which no longer has `AppUpdate.STARTUP_DELAY_MS` and `RECHECK_EVERY_MS`. Nothing reported it, because GitHub Actions is off for this repository. | fixed | next version | `GitHubUpdaterTest` (it compiles against the pinned ks-core) |
+| BM-004 | 2026-12-23 --:-- | Senders | Two files cast in quick succession both started, and either could end up playing. Found in the code. | fixed | next version | `FastStartTest.aSecondFileGivenWhileTheFirstStartsIsTheOneThatPlays` |
+| BM-003 | 2026-12-23 --:-- | Senders | A file cast right after "Stop casting" could be stopped by the late `Stop`. Found in the code. | fixed | next version | `FastStartTest.aFileCastRightAfterStopIsNotStoppedByIt` |
+| BM-002 | 2026-12-23 --:-- | Senders, with a Whale OS projector | After "Stop casting" or quitting, the projector sometimes went on playing or showed a still picture: it reports `STOPPED` and slips back about 0.3 s later. | fixed | next version | `FastStartTest.aTvThatOnlyPausesIsStoppedAgain` |
+| BM-001 | 2026-12-23 --:-- | Senders | Quitting while a cast was starting sent no `Stop`, so the TV went on playing. | fixed | next version | `FastStartTest.quittingWhileACastStartsStopsTheTv` |

@@ -1,6 +1,7 @@
 # 2026-12-23
 
 * **Update**: a cast starts faster ([Casting](casting.md)): the last TV is asked directly and chosen while the search still runs, device descriptions are read side by side, and replacing a cast sends one `Stop` instead of two and never waits for another TV. The owner unpaused KS Beam for these changes only.
+* **Update**: first test on a real Whale OS projector from the Mac ([Casting](casting.md), "Tested renderers"). It led to four fixes for stopping and replacing a cast ([Issues](issues.md), BM-001 to BM-004), and to a list of improvements in the [plan to v1](plan-v1.md).
 
 # 2026-11-27
 

@@ -167,4 +167,91 @@ class FastStartTest {
             }
         }
     }
+
+    private fun castThenStop(tv: FakeRenderer, then: (BeamState) -> Unit = {}) = withState(TestPlatform()) { state ->
+        state.selected = assertNotNull(DeviceDescription.fetch(tv.location))
+        state.castMedia(BytesMedia("first.mp4", ByteArray(4096)))
+        assertTrue(waitFor { state.cast != null }, "cast: ${state.error}")
+        state.stop()
+        then(state)
+        state.stopBeforeExit(5000)
+    }
+
+    // issue: BM-002
+    @Test fun aTvThatOnlyPausesIsStoppedAgain() = FakeRenderer(pausesOnStop = true).use { tv ->
+        castThenStop(tv)
+        assertEquals("STOPPED", tv.transportState)
+        assertEquals(listOf("Stop", "SetAVTransportURI", "Play", "Stop", "Stop"), commands(tv))
+    }
+
+    @Test fun aTvThatStopsIsToldOnce() = FakeRenderer().use { tv ->
+        castThenStop(tv)
+        assertEquals(listOf("Stop", "SetAVTransportURI", "Play", "Stop"), commands(tv))
+    }
+
+    // issue: BM-003
+    @Test fun aFileCastRightAfterStopIsNotStoppedByIt() = FakeRenderer(actionDelayMs = 200, pausesOnStop = true).use { tv ->
+        castThenStop(tv) { state ->
+            state.castMedia(BytesMedia("second.mp4", ByteArray(4096)))
+            assertTrue(waitFor { state.cast?.media?.name == "second.mp4" }, "second cast: ${state.error}")
+            Thread.sleep(700)
+            assertEquals("Play", commands(tv).last(), "commands: ${commands(tv)}")
+            assertEquals("PLAYING", tv.transportState)
+        }
+    }
+
+    private fun whileStarting(tv: FakeRenderer, then: (BeamState) -> Unit) = withState(TestPlatform()) { state ->
+        state.selected = assertNotNull(DeviceDescription.fetch(tv.location))
+        state.castMedia(BytesMedia("first.mp4", ByteArray(4096)))
+        assertTrue(waitFor { "SetAVTransportURI" in commands(tv) })
+        assertEquals(null, state.cast, "it was to be still starting")
+        then(state)
+    }
+
+    // issue: BM-001
+    @Test fun quittingWhileACastStartsStopsTheTv() = FakeRenderer(actionDelayMs = 250).use { tv ->
+        whileStarting(tv) { state ->
+            state.stopBeforeExit(5000)
+            Thread.sleep(400)
+            assertEquals("STOPPED", tv.transportState, "commands: ${commands(tv)}")
+            assertEquals("Stop", commands(tv).last())
+            assertEquals(null, state.cast)
+            assertEquals(null, state.error)
+            assertEquals(false, state.starting)
+        }
+    }
+
+    // issue: BM-004
+    @Test fun aSecondFileGivenWhileTheFirstStartsIsTheOneThatPlays() = FakeRenderer(actionDelayMs = 250).use { tv ->
+        whileStarting(tv) { state ->
+            state.castMedia(BytesMedia("second.mp4", ByteArray(4096)))
+            assertTrue(waitFor { state.cast != null }, "second cast: ${state.error}")
+            Thread.sleep(400)
+            assertEquals("second.mp4", state.cast?.media?.name)
+            assertEquals("Play", commands(tv).last(), "commands: ${commands(tv)}")
+            assertTrue("second.mp4" in tv.actions.last { it.first == "SetAVTransportURI" }.second)
+            assertEquals(null, state.error)
+        }
+    }
+
+    // issue: BM-003
+    @Test fun movingToAnotherTvAndBackIsNotStoppedByTheFirstStop() {
+        FakeRenderer(pausesOnStop = true).use { first ->
+            FakeRenderer(id = "uuid:second").use { second ->
+                withState(TestPlatform()) { state ->
+                    val firstTv = assertNotNull(DeviceDescription.fetch(first.location))
+                    val secondTv = assertNotNull(DeviceDescription.fetch(second.location))
+                    listOf(firstTv to "a.mp4", secondTv to "b.mp4", firstTv to "c.mp4").forEach { (tv, name) ->
+                        state.selected = tv
+                        state.castMedia(BytesMedia(name, ByteArray(4096)))
+                        assertTrue(waitFor { state.cast?.media?.name == name }, "$name: ${state.error}")
+                    }
+                    Thread.sleep(1000)
+                    assertEquals("Play", commands(first).last(), "commands: ${commands(first)}")
+                    assertEquals("PLAYING", first.transportState)
+                    assertEquals("STOPPED", second.transportState)
+                }
+            }
+        }
+    }
 }

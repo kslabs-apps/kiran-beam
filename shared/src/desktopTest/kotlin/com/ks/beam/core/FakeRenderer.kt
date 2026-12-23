@@ -17,6 +17,8 @@ class FakeRenderer(
     /** How long the TV takes to answer each control action, and to hand out its description. */
     private val actionDelayMs: Long = 0,
     private val descriptionDelayMs: Long = 0,
+    /** Reports "stopped" but pauses again 150 ms later, once per file, as Whale OS projectors do at times. */
+    private val pausesOnStop: Boolean = false,
 ) : AutoCloseable {
     val actions = CopyOnWriteArrayList<Pair<String, String>>() // action to request body
     private val http = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
@@ -35,6 +37,14 @@ class FakeRenderer(
             actions += action to ex.requestBody.readBytes().decodeToString()
             Thread.sleep(actionDelayMs)
             val code = faultFor[action]
+            if (code == null) when (action) {
+                "Play" -> { lastState = "PLAYING"; slipsBackAt = 0 }
+                "Pause" -> lastState = "PAUSED_PLAYBACK"
+                "Stop" -> {
+                    slipsBackAt = if (pausesOnStop && lastState == "PLAYING") System.currentTimeMillis() + 150 else 0
+                    lastState = "STOPPED"
+                }
+            }
             val (status, body) = if (code != null) {
                 500 to envelope("<s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail>" +
                     "<UPnPError xmlns=\"urn:schemas-upnp-org:control-1-0\"><errorCode>$code</errorCode>" +
@@ -62,12 +72,17 @@ class FakeRenderer(
         http.start()
     }
 
+    @Volatile private var lastState = "PLAYING"
+    @Volatile private var slipsBackAt = 0L
+    val transportState: String
+        get() = if (slipsBackAt in 1..System.currentTimeMillis()) "PAUSED_PLAYBACK" else lastState
+
     /** The TV's volume as RenderingControl reports and sets it. */
     @Volatile var volume = 30
 
     private fun responseArgs(action: String) = when (action) {
         "GetPositionInfo" -> "<Track>1</Track><TrackDuration>0:01:40</TrackDuration><RelTime>0:00:42</RelTime>"
-        "GetTransportInfo" -> "<CurrentTransportState>PLAYING</CurrentTransportState><CurrentTransportStatus>OK</CurrentTransportStatus>"
+        "GetTransportInfo" -> "<CurrentTransportState>$transportState</CurrentTransportState><CurrentTransportStatus>OK</CurrentTransportStatus>"
         else -> ""
     }
 

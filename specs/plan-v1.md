@@ -20,6 +20,14 @@ tags: [plan, milestones]
 - Photo slideshows and a queue of files, remembered last renderer (built: [Casting](casting.md), section 1), volume (`RenderingControl`), a notification with controls on Android while casting, casting from other apps through Android's share menu.
 - The receiver keeps running in the background (a foreground service) and can be started from the TV's cast menu.
 
+## Found on the projector, not built (2026-12-23)
+
+- **Volume slider and accessibility:** setting the slider through macOS accessibility changes nothing, while the arrow keys and a drag do. Check with VoiceOver and by hand; if it is Compose's limit, add "louder" and "quieter" actions as the position slider has for seeking.
+- **First cast to a new TV** still waits for the whole 3-second search when only one TV answers. Try choosing it about 1 second after the first answer, when no other TV has answered.
+- **"Forward 10 seconds"** breaks into two lines in the Mac window's normal width.
+- **Name:** the window, the package and the installers still say "KS Beam", not Kiran Beam.
+- **Updater:** still the app's own GitHub updater; the other apps use ks-core's shared one.
+
 ## Milestone 3: screen mirroring
 
 - Screen mirroring from Android (`MediaProjection`) and the desktops to the receiver, if the owner wants it: a KS Beam protocol of its own, since DLNA has none.

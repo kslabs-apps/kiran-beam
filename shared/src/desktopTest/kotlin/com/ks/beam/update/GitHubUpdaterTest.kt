@@ -10,6 +10,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** KS Beam's updater: each app asks for its own file, and failures get their own status. */
+// Compiling against the pinned ks-core is the check.
+// issue: BM-005
 class GitHubUpdaterTest {
     private class Settings : SettingsStore {
         val values = mutableMapOf<String, String>()
