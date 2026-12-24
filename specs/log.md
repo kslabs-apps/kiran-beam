@@ -1,7 +1,7 @@
 # 2026-12-24
 
 * **Update**: the only TV that answers is chosen after 1.5 seconds instead of when the 3-second search ends, and the Mac and Windows apps let the computer sleep when the TV rests, as the phone does ([Casting](casting.md); [Issues](issues.md), BM-009).
-* **Update**: tested from the Mac on a Google TV's own DLNA service ([Casting](casting.md), "Tested renderers"). Fixed: a TV that reports `STOPPED` while it plays a song (BM-010).
+* **Update**: tested from the Mac and from an installed build on a Windows 11 laptop on a Google TV's own DLNA service ([Casting](casting.md), "Tested renderers"). Fixed: a TV that reports `STOPPED` while it plays a song (BM-010).
 
 # 2026-12-23
 
