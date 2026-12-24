@@ -1,12 +1,38 @@
 package com.ks.beam.core
 
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+
+/** Maximum bytes read from a device's description or SOAP control response (Spec 02 §3). */
+internal const val MAX_DEVICE_RESPONSE_BYTES = 256 * 1024
+
+/** Thrown when a device's response exceeds [MAX_DEVICE_RESPONSE_BYTES]; not retried. */
+internal class ResponseTooLargeException(max: Int) : IOException("Response exceeds $max bytes")
+
+/**
+ * Reads at most [max] bytes from this stream. Throws [ResponseTooLargeException] as soon as byte
+ * `max + 1` arrives, so an oversized or endless streaming response never fills memory.
+ */
+internal fun InputStream.readAtMost(max: Int = MAX_DEVICE_RESPONSE_BYTES): ByteArray {
+    val out = ByteArrayOutputStream(minOf(max, 8192))
+    val buf = ByteArray(8192)
+    var total = 0
+    while (true) {
+        val toRead = minOf(buf.size, max - total + 1)
+        val n = read(buf, 0, toRead)
+        if (n < 0) return out.toByteArray()
+        total += n
+        if (total > max) throw ResponseTooLargeException(max)
+        out.write(buf, 0, n)
+    }
+}
 
 /** One parsed HTTP/1.1 request head; header names are lower case. */
 internal class HttpRequest(val method: String, val path: String, val headers: Map<String, String>) {
     /** Reads the body named by Content-Length (at most [max] bytes). */
-    fun body(input: InputStream, max: Int = 256 * 1024): ByteArray {
+    fun body(input: InputStream, max: Int = MAX_DEVICE_RESPONSE_BYTES): ByteArray {
         val length = headers["content-length"]?.toIntOrNull()?.coerceIn(0, max) ?: return ByteArray(0)
         val out = ByteArray(length)
         var read = 0

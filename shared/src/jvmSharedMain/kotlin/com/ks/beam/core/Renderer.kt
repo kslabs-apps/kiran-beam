@@ -74,7 +74,8 @@ object DeviceDescription {
         c.readTimeout = timeoutMs
         try {
             if (c.responseCode != 200) return null
-            parse(c.inputStream.use { it.readBytes() }, location)
+            if (c.contentLengthLong > MAX_DEVICE_RESPONSE_BYTES) return null
+            parse(c.inputStream.use { it.readAtMost() }, location)
         } finally {
             c.disconnect()
         }
