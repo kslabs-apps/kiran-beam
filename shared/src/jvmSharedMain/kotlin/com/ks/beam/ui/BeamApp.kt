@@ -46,6 +46,8 @@ import com.ks.beam.resources.cast_volume
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import com.ks.beam.resources.devices_firewall
+import com.ks.beam.resources.devices_local_network
+import com.ks.beam.resources.cast_firewall
 import com.ks.beam.resources.cast_pending
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.key
@@ -247,13 +249,18 @@ private fun ColumnScope.DevicePanel(state: BeamState) {
     Spacer(Modifier.height(8.dp))
     val message = when {
         state.renderers.isNotEmpty() -> null
-        state.searching -> stringResource(Res.string.devices_searching)
+        state.searching && !state.nothingFound -> stringResource(Res.string.devices_searching)
         else -> stringResource(Res.string.devices_empty)
     }
     if (message != null) {
         Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
-        if (!state.searching && state.explainFirewall) {
-            Text(stringResource(Res.string.devices_firewall), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 12.dp))
+        val help = when (state.networkHelp) {
+            NetworkHelp.None -> null
+            NetworkHelp.MacLocalNetwork -> Res.string.devices_local_network
+            NetworkHelp.WindowsFirewall -> Res.string.devices_firewall
+        }
+        if (state.nothingFound && help != null) {
+            Text(stringResource(help), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 12.dp))
         }
     }
     LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -313,6 +320,13 @@ private fun ColumnScope.CastPanel(state: BeamState, renderer: Renderer, fileName
     Text(stringResource(Res.string.cast_to, renderer.name), color = MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.height(6.dp))
     Text(fileName, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    if (state.tvCannotRead && state.networkHelp == NetworkHelp.WindowsFirewall) {
+        Spacer(Modifier.height(12.dp))
+        Text(
+            stringResource(Res.string.cast_firewall), color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
     Spacer(Modifier.height(24.dp))
 
     val duration = state.position.durationSeconds

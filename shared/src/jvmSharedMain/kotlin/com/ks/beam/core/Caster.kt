@@ -79,6 +79,9 @@ class Cast(
     fun setVolume(level: Int) { rendering?.setVolume(level) }
     val url: String = server.publish(media)
 
+    /** True once the renderer has asked this device for the file. */
+    val fetched: Boolean get() = server.asked
+
     /** True once [close] ran and the renderer answered its "stop". */
     @Volatile var stopConfirmed = false; private set
     private var closed = false

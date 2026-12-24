@@ -35,6 +35,7 @@ import com.ks.beam.ui.BeamApp
 import com.ks.beam.ui.BeamPlatform
 import com.ks.beam.ui.CastLock
 import com.ks.beam.ui.CastSession
+import com.ks.beam.ui.NetworkHelp
 import com.ks.beam.ui.SettingsStore
 import java.awt.Desktop
 import java.awt.FileDialog
@@ -66,7 +67,7 @@ private class PrefsSettings : SettingsStore {
 private class DesktopPlatform(
     override val systemLanguages: List<String>,
     private val keepAwake: () -> AutoCloseable,
-    override val explainFirewall: Boolean,
+    override val networkHelp: NetworkHelp,
     private val mediaSession: (CastSession) -> CastLock?,
 ) : BeamPlatform {
     override val settings: SettingsStore = PrefsSettings()
@@ -142,8 +143,8 @@ class DesktopOptions(
     val keepAwake: () -> AutoCloseable = { AutoCloseable {} },
     /** The OS's media controls for a running cast (macOS: Now Playing and the media keys). */
     val mediaSession: (CastSession) -> CastLock? = { null },
-    /** Explain the firewall prompt when no TV is found (Windows). */
-    val explainFirewall: Boolean = false,
+    /** What this OS may be blocking, explained when no TV is found or a TV does not read the file. */
+    val networkHelp: NetworkHelp = NetworkHelp.None,
     /** Room for a title bar drawn over the content (macOS). */
     val contentPadding: PaddingValues = PaddingValues(),
     /** Called once with the window: native styling. */
@@ -170,7 +171,7 @@ object OpenedFiles {
 
 /** Starts the desktop app with what [options] adds for this OS. */
 fun runDesktopApp(options: DesktopOptions) {
-    val platform = DesktopPlatform(options.systemLanguages, options.keepAwake, options.explainFirewall, options.mediaSession)
+    val platform = DesktopPlatform(options.systemLanguages, options.keepAwake, options.networkHelp, options.mediaSession)
     application {
         val state = rememberBeamState(platform)
         platform.beforeQuit = state::stopBeforeExit

@@ -20,6 +20,7 @@ import com.ks.beam.resources.menu_open
 import com.ks.beam.resources.menu_play_pause
 import com.ks.beam.resources.menu_playback
 import com.ks.beam.resources.menu_window
+import com.ks.beam.ui.NetworkHelp
 import org.jetbrains.compose.resources.stringResource
 import java.awt.Desktop
 import java.net.URI
@@ -45,6 +46,7 @@ fun main() {
             systemLanguages = preferredLanguages(),
             keepAwake = { keepAwake("KS Beam is casting to a TV") },
             mediaSession = NowPlaying::lock,
+            networkHelp = NetworkHelp.MacLocalNetwork,
             // The traffic lights sit over the content; keep it below them.
             contentPadding = PaddingValues(top = 28.dp),
             onWindow = { window ->

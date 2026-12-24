@@ -36,6 +36,11 @@ class BeamState(
     /** How long the device is kept awake for a TV that is paused or does not answer, and for one that has finished. */
     private val restAfterPauseMs: Long = 10 * 60_000L,
     private val restAfterEndMs: Long = 30_000L,
+    /** A search that finds nothing is repeated after this pause, at most [searchRepeats] times. */
+    private val searchAgainAfterMs: Long = 5_000L,
+    private val searchRepeats: Int = 20,
+    /** How long a TV may take to ask for the file before the interface explains what may block it. */
+    private val explainAfterMs: Long = 5_000L,
 ) {
     var renderers by mutableStateOf(emptyList<Renderer>()); private set
     var searching by mutableStateOf(false); private set
@@ -57,8 +62,11 @@ class BeamState(
     /** The TV's volume, 0 to 100; null when it can't be read or set (no RenderingControl). */
     var volume by mutableStateOf<Int?>(null); private set
     var error by mutableStateOf<BeamError?>(null)
-    /** Show the Windows firewall explanation when no TV is found. */
-    val explainFirewall: Boolean get() = platform.explainFirewall
+    /** The last search found nothing. Stays true while it is repeated, so the explanation can be read. */
+    var nothingFound by mutableStateOf(false); private set
+    /** The TV took the cast but has not asked for the file: this device may be blocking it. */
+    var tvCannotRead by mutableStateOf(false); private set
+    val networkHelp: NetworkHelp get() = platform.networkHelp
 
     var languageChoice by mutableStateOf(platform.settings.languageChoice()); private set
     val language: String get() = resolveLanguage(languageChoice, platform.systemLanguages)
@@ -100,8 +108,17 @@ class BeamState(
         platform.settings.setLanguageChoice(choice)
     }
 
-    fun search() {
+    private var again: Job? = null
+
+    /**
+     * Searches, and repeats a search that finds nothing: a TV may be starting, or the user may be
+     * allowing KS Beam in the system's settings. The repeats end, so a phone left open does not search on.
+     */
+    fun search() = search(searchRepeats)
+
+    private fun search(repeats: Int) {
         if (searching) return
+        again?.cancel()
         searching = true
         scope.launch {
             val found = mutableListOf<Renderer>()
@@ -133,6 +150,8 @@ class BeamState(
                 renderers = renderers.filter { r -> found.any { it.id == r.id } || r.id == cast?.renderer?.id }
                 if (selected != null && renderers.none { it.id == selected?.id }) selected = null
                 if (selected == null && renderers.size == 1) selected = renderers.first()
+                nothingFound = renderers.isEmpty()
+                if (nothingFound && repeats > 0) again = scope.launch { delay(searchAgainAfterMs); search(repeats - 1) }
             }
         }
     }
@@ -281,6 +300,7 @@ class BeamState(
         lock = null
         turn++
         starting = false
+        tvCannotRead = false
         val c = cast ?: opening ?: return null
         cast = null
         opening = null
@@ -310,6 +330,7 @@ class BeamState(
         poll = scope.launch {
             var failures = 0
             var last = -1L // the position in the answer before
+            val since = now()
             while (isActive && cast === c) {
                 val result = runCatching { withContext(Dispatchers.IO) { c.position() to c.state() } }
                 result.onSuccess { (p, state) ->
@@ -332,6 +353,7 @@ class BeamState(
                     if (++failures >= 5) error = BeamError.NoResponse
                     lock?.changed()
                 }
+                tvCannotRead = !c.fetched && now() - since >= explainAfterMs
                 delay(1000)
             }
         }

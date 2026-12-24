@@ -12,6 +12,15 @@ interface SettingsStore {
     fun putString(key: String, value: String)
 }
 
+/** The OS setting that can keep KS Beam from the network without telling it. */
+enum class NetworkHelp {
+    None,
+    /** macOS: Privacy & Security > Local Network. */
+    MacLocalNetwork,
+    /** Windows Defender Firewall's question (the owner's choice: no rule is added at install). */
+    WindowsFirewall,
+}
+
 /** What each sender platform provides to the shared interface. */
 interface BeamPlatform {
     val settings: SettingsStore
@@ -28,11 +37,8 @@ interface BeamPlatform {
      */
     val extraRenderers: List<String> get() = emptyList()
 
-    /**
-     * True on Windows: when no TV is found, the interface explains Windows Defender Firewall's
-     * prompt (the owner's choice: no firewall rule is added at install).
-     */
-    val explainFirewall: Boolean get() = false
+    /** What the OS may be blocking, explained when no TV is found or a TV does not read the file. */
+    val networkHelp: NetworkHelp get() = NetworkHelp.None
 
     /** Held while searching (Android: a Wi-Fi multicast lock). */
     fun searchLock(): AutoCloseable = AutoCloseable {}
