@@ -2,7 +2,7 @@
 
 All notable changes to Kiran Beam are documented in this file.
 
-## [1.8.0] - 2026-12-24
+## [1.8.1] - 2026-12-24
 
 First release under the public name **Kiran Beam** (formerly KS Beam).
 
