@@ -1,13 +1,13 @@
 {
-  "app.name": "KS Beam",
+  "app.name": "Kiran Beam",
   "devices.title": "टीवी और प्रोजेक्टर",
   "devices.searching": "टीवी और प्रोजेक्टर ढूंढे जा रहे हैं…",
   "devices.refresh": "फिर से ढूंढें",
   "devices.empty": "कोई टीवी या प्रोजेक्टर नहीं मिला। देखें कि टीवी चालू है और इसी डिवाइस वाले वाई-फ़ाई पर है, और उसकी सेटिंग में मीडिया शेयरिंग (DLNA) चालू है।",
-  "devices.firewall": "अगर Windows ने पूछा था कि KS Beam को इजाज़त दें या नहीं, तो उसे निजी नेटवर्क पर इजाज़त चाहिए, वरना टीवी उसे नहीं ढूंढ पाएंगे। इसे बदलने के लिए: Windows Security, Firewall & network protection, Allow an app through firewall.",
+  "devices.firewall": "अगर Windows ने पूछा था कि Kiran Beam को इजाज़त दें या नहीं, तो उसे निजी नेटवर्क पर इजाज़त चाहिए, वरना टीवी उसे नहीं ढूंढ पाएंगे। इसे बदलने के लिए: Windows Security, Firewall & network protection, Allow an app through firewall.",
   "devices.choose": "कास्ट करने के लिए कोई टीवी या प्रोजेक्टर चुनें।",
   "cast.chooseFile": "कास्ट करने के लिए फ़ाइल चुनें",
-  "cast.unsupported": "KS Beam इस तरह की फ़ाइल कास्ट नहीं कर सकता। कोई वीडियो, गाना या फ़ोटो चुनें।",
+  "cast.unsupported": "Kiran Beam इस तरह की फ़ाइल कास्ट नहीं कर सकता। कोई वीडियो, गाना या फ़ोटो चुनें।",
   "cast.to": "{device} पर कास्ट हो रहा है",
   "cast.starting": "टीवी पर शुरू हो रहा है…",
   "cast.channel": "कास्ट करना",
@@ -24,10 +24,10 @@
   "error.refused": "टीवी ने अनुरोध नहीं माना (गड़बड़ी {code})।",
   "error.unreadable": "यह फ़ाइल खोली नहीं जा सकी। इसे दोबारा चुनें, या कोई और फ़ाइल चुनें।",
   "receiver.ready": "पाने के लिए तैयार",
-  "receiver.howTo": "अपने फ़ोन या कंप्यूटर पर KS Beam खोलें और {name} चुनें। DLNA से कास्ट करने वाले ऐप भी इसे ढूंढ लेते हैं।",
+  "receiver.howTo": "अपने फ़ोन या कंप्यूटर पर Kiran Beam खोलें और {name} चुनें। DLNA से कास्ट करने वाले ऐप भी इसे ढूंढ लेते हैं।",
   "receiver.noNetwork": "पाने के लिए इस टीवी को वाई-फ़ाई या ईथरनेट से जोड़ें।",
   "receiver.cantPlay": "यह टीवी {title} नहीं चला सकता।",
-  "receiver.overApps": "जब कोई दूसरा ऐप स्क्रीन पर हो, तब भी कास्ट दिखाने के लिए KS Beam को दूसरे ऐप के ऊपर दिखने दें।",
+  "receiver.overApps": "जब कोई दूसरा ऐप स्क्रीन पर हो, तब भी कास्ट दिखाने के लिए Kiran Beam को दूसरे ऐप के ऊपर दिखने दें।",
   "receiver.overAppsAllow": "इजाज़त दें",
   "receiver.backHint": "रोकने के लिए Back दबाएं।",
   "menu.file": "फ़ाइल",
@@ -37,5 +37,5 @@
   "menu.window": "विंडो",
   "menu.minimize": "छोटा करें",
   "menu.help": "मदद",
-  "menu.github": "GitHub पर KS Beam"
+  "menu.github": "GitHub पर Kiran Beam"
 }

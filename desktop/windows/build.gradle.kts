@@ -34,9 +34,9 @@ compose.desktop {
         )
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
-            packageName = "KS Beam"
+            packageName = "Kiran Beam"
             packageVersion = installerVersion // not "packageVersion = packageVersion": that names this block's own, unset property
-            description = "KS Beam: cast to TVs and projectors"
+            description = "Kiran Beam: cast to TVs and projectors"
             vendor = "KS Labs"
             // jdk.accessibility: the Java Access Bridge, so Narrator and NVDA can read the window.
             modules("java.prefs", "java.desktop", "java.xml", "jdk.unsupported", "jdk.accessibility")

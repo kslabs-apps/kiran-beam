@@ -72,8 +72,8 @@ jobs:
           $p = Start-Process msiexec -ArgumentList "/i `"$($msi[0].FullName)`" /qn /l*v install.log" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 40; exit 1 }
           # Per-user install (no admin prompt): under the user's local app data; older builds used Program Files.
-          $exe = Get-ChildItem -Recurse "$env:LOCALAPPDATA\KS Beam", "$env:ProgramFiles\KS Beam" -Filter "KS Beam.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $exe) { Write-Error "KS Beam.exe was not installed"; exit 1 }
+          $exe = Get-ChildItem -Recurse "$env:LOCALAPPDATA\Kiran Beam", "$env:ProgramFiles\Kiran Beam" -Filter "Kiran Beam.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { Write-Error "Kiran Beam.exe was not installed"; exit 1 }
           # Start-up check of the installed (ProGuard-shrunk) app: it opens its window, takes and releases
           # the keep-awake through JNA, writes "ok" and quits (KS_BEAM_SMOKE_TEST, DesktopApp.kt).
           $smoke = Join-Path $env:RUNNER_TEMP "ks-beam-smoke.txt"
@@ -81,9 +81,9 @@ jobs:
           $app = Start-Process $exe.FullName -PassThru
           for ($i = 0; $i -lt 90 -and -not (Test-Path $smoke); $i++) { Start-Sleep -Seconds 1 }
           $env:KS_BEAM_SMOKE_TEST = $null
-          if (-not (Test-Path $smoke)) { Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; Write-Error "KS Beam did not start within 90 s"; exit 1 }
+          if (-not (Test-Path $smoke)) { Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; Write-Error "Kiran Beam did not start within 90 s"; exit 1 }
           $result = Get-Content $smoke -Raw
-          if ($result -ne "ok") { Write-Error "KS Beam start-up check: $result"; exit 1 }
+          if ($result -ne "ok") { Write-Error "Kiran Beam start-up check: $result"; exit 1 }
           Write-Output "Start-up check: ok after $i s"
           $app.WaitForExit(10000) | Out-Null
           $p = Start-Process msiexec -ArgumentList "/x `"$($msi[0].FullName)`" /qn" -Wait -PassThru

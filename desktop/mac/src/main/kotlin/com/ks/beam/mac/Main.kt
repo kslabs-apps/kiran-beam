@@ -33,7 +33,7 @@ import java.util.concurrent.TimeUnit
  */
 fun main() {
     System.setProperty("apple.laf.useScreenMenuBar", "true")
-    System.setProperty("apple.awt.application.name", "KS Beam")
+    System.setProperty("apple.awt.application.name", "Kiran Beam")
     // Set before the window opens, so a file that launched the app is not missed.
     runCatching {
         if (Desktop.getDesktop().isSupported(Desktop.Action.APP_OPEN_FILE)) {
@@ -43,7 +43,7 @@ fun main() {
     runDesktopApp(
         DesktopOptions(
             systemLanguages = preferredLanguages(),
-            keepAwake = { keepAwake("KS Beam is casting to a TV") },
+            keepAwake = { keepAwake("Kiran Beam is casting to a TV") },
             mediaSession = NowPlaying::lock,
             // The traffic lights sit over the content; keep it below them.
             contentPadding = PaddingValues(top = 28.dp),
