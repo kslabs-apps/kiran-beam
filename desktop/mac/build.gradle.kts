@@ -35,9 +35,9 @@ compose.desktop {
         )
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)
-            packageName = "KS Beam"
+            packageName = "Kiran Beam"
             packageVersion = installerVersion // not "packageVersion = packageVersion": that names this block's own, unset property
-            description = "KS Beam: cast to TVs and projectors"
+            description = "Kiran Beam: cast to TVs and projectors"
             vendor = "KS Labs"
             modules("java.prefs", "java.desktop", "java.xml", "jdk.unsupported")
             macOS {
@@ -51,7 +51,7 @@ compose.desktop {
                 infoPlist {
                     extraKeysRawXml = """
                         <key>NSLocalNetworkUsageDescription</key>
-                        <string>KS Beam finds TVs and projectors on your network and sends them the file you choose.</string>
+                        <string>Kiran Beam finds TVs and projectors on your network and sends them the file you choose.</string>
                         <key>CFBundleDocumentTypes</key>
                         <array>
                         <dict>

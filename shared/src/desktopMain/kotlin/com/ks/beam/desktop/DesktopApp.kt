@@ -185,7 +185,7 @@ fun runDesktopApp(options: DesktopOptions) {
         }
         Window(
             onCloseRequest = { state.stopBeforeExit(); exitApplication() },
-            title = "KS Beam",
+            title = "Kiran Beam",
             // KS Beam's own icon in the title bar and the taskbar (never the Kotlin logo).
             icon = appIcon,
             state = rememberWindowState(size = DpSize(560.dp, 680.dp)),

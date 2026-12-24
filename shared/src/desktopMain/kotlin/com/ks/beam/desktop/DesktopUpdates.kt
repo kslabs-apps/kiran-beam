@@ -18,10 +18,11 @@ internal fun desktopAppVersion(): String = System.getProperty("ks.beam.version")
  */
 internal class BeamDesktopInstaller(beforeQuit: () -> Unit) : UpdateInstaller {
     private val windows = System.getProperty("os.name").startsWith("Windows")
-    private val installer = com.ks.utility.appupdate.DesktopInstaller("KS Beam", beforeQuit)
+    private val installer = com.ks.utility.appupdate.DesktopInstaller("Kiran Beam", beforeQuit)
 
     override fun downloadDir(): File {
         val base = if (windows) {
+            // Keep the existing folder name so upgrades reuse the same cache path.
             File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "KS Beam")
         } else {
             File(System.getProperty("user.home"), "Library/Caches/com.ks.beam")

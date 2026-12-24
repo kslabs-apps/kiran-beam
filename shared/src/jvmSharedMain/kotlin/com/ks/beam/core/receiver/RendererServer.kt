@@ -210,8 +210,8 @@ class RendererServer(
 <friendlyName>${xmlEscape(friendlyName)}</friendlyName>
 <manufacturer>KS-Suite</manufacturer>
 <manufacturerURL>https://github.com/kslabs-apps/kiran-beam</manufacturerURL>
-<modelName>KS Beam</modelName>
-<modelDescription>KS Beam receiver</modelDescription>
+<modelName>Kiran Beam</modelName>
+<modelDescription>Kiran Beam receiver</modelDescription>
 <UDN>$udn</UDN>
 <dlna:X_DLNADOC>DMR-1.50</dlna:X_DLNADOC>
 <serviceList>

@@ -14,7 +14,7 @@
     <!-- The updater hands a verified APK from KS Beam's GitHub releases to the system installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application
-        android:label="KS Beam"
+        android:label="Kiran Beam"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:localeConfig="@xml/locales_config"

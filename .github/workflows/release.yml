@@ -1,15 +1,14 @@
 name: Release
 
 # The release workflow is shared by every KS-Suite Kotlin app and lives in ks-utility
-# (specs/release-workflow.md there). This file only names KS Beam's platforms.
+# (specs/release-workflow.md there). This file only names Kiran Beam's platforms.
 #
 #   Tag push vMAJOR.MINOR.PATCH   Builds every platform: the signed phone APK (sender), the signed
 #                                 Google TV APK (receiver, -google-tv.apk), their AABs, the macOS dmg
 #                                 and the Windows msi, then publishes the GitHub Release.
 #   Tag push <platform>-vX.Y.Z    android, google-tv, mac or windows: builds and releases only that
 #                                 platform, with its own version (KS-Suite specs/versioning-signing.md,
-#                                 "Platform tags"). Not marked latest. KS Beam has no updater, so no
-#                                 bridge release was needed.
+#                                 "Platform tags"). Not marked latest.
 #   Manual run (rehearsal)        Builds and checks the version and platform given; never publishes.
 
 on:
@@ -46,11 +45,15 @@ jobs:
       version: ${{ inputs.version }}
       platform: ${{ inputs.platform }}
       app-name: ks-beam
-      display-name: KS Beam
+      display-name: Kiran Beam
+      renamed-from: "KS Beam"
       android-module: ":mobile:android"
       tv-module: ":tv:google-tv"
       mac-module: ":desktop:mac"
       windows-module: ":desktop:windows"
+      beta-platforms: "windows"
+      known-limits: |
+        mac: Needs a Mac with Apple Silicon.
       test-tasks: ":shared:desktopTest :shared:check"
       desktop-test-tasks: ":shared:desktopTest"
     secrets: inherit
