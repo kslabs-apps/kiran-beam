@@ -70,6 +70,7 @@ object DeviceDescription {
     /** Fetches and parses the description at [location]; null on any failure. */
     fun fetch(location: String, timeoutMs: Int = 3000): Renderer? = runCatching {
         val c = URL(location).openConnection() as HttpURLConnection
+        c.instanceFollowRedirects = false
         c.connectTimeout = timeoutMs
         c.readTimeout = timeoutMs
         try {

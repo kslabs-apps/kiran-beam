@@ -203,4 +203,30 @@ class SafetyLimitsTest {
             assertNotNull(byHostname, "manually entered hostname address must stay allowed")
         }
     }
+
+    @Test fun descriptionRedirectToAnotherHostIsRefused() {
+        val targetHits = AtomicInteger(0)
+        withServer({ target ->
+            target.createContext("/desc.xml") { ex ->
+                targetHits.incrementAndGet()
+                val body = FakeRenderer.DESCRIPTION.toByteArray()
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+        }) { targetPort ->
+            withServer({ redirector ->
+                redirector.createContext("/desc.xml") { ex ->
+                    ex.responseHeaders.add("Location", "http://127.0.0.1:$targetPort/desc.xml")
+                    ex.sendResponseHeaders(302, -1)
+                    ex.close()
+                }
+            }) { redirectPort ->
+                assertNull(
+                    DeviceDescription.fetch("http://127.0.0.1:$redirectPort/desc.xml"),
+                    "302 redirect from device description must be refused",
+                )
+                assertEquals(0, targetHits.get(), "redirect target server must receive 0 requests")
+            }
+        }
+    }
 }
