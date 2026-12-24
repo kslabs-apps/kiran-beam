@@ -7,6 +7,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.SocketTimeoutException
+import java.net.URI
 
 /** One SSDP search reply: the headers that matter (specs/casting.md, section 1). */
 data class SsdpResponse(val location: String, val usn: String, val st: String) {
@@ -24,6 +25,18 @@ data class SsdpResponse(val location: String, val usn: String, val st: String) {
             }.toMap()
             val location = headers["LOCATION"]?.takeIf { it.startsWith("http://") } ?: return null
             return SsdpResponse(location, headers["USN"].orEmpty(), headers["ST"].orEmpty())
+        }
+
+        /**
+         * True only when [location] is an `http://` URL whose host is the exact IP address of
+         * [sender] (no DNS lookup). Rejects hostnames, different IPs, and malformed URLs.
+         */
+        fun locationMatchesSender(location: String, sender: InetAddress): Boolean {
+            val uri = runCatching { URI(location) }.getOrNull() ?: return false
+            if (!uri.scheme.equals("http", ignoreCase = true)) return false
+            val host = uri.host?.takeIf { it.isNotEmpty() }?.removeSurrounding("[", "]") ?: return false
+            val senderIp = sender.hostAddress ?: return false
+            return host == senderIp
         }
     }
 }
@@ -68,7 +81,9 @@ class SsdpDiscovery(
                     val packet = DatagramPacket(buffer, buffer.size)
                     try {
                         s.receive(packet)
-                        SsdpResponse.parse(String(packet.data, 0, packet.length, Charsets.UTF_8))?.let(onReply)
+                        val reply = SsdpResponse.parse(String(packet.data, 0, packet.length, Charsets.UTF_8)) ?: continue
+                        if (!SsdpResponse.locationMatchesSender(reply.location, packet.address)) continue
+                        onReply(reply)
                     } catch (_: SocketTimeoutException) {
                     }
                 }

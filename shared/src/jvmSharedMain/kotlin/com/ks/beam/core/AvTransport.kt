@@ -101,6 +101,8 @@ internal fun soapCall(url: String, type: String, action: String, args: List<Pair
         soapCallOnce(url, type, action, args, timeoutMs)
     } catch (e: UpnpException) {
         throw e
+    } catch (e: ResponseTooLargeException) {
+        throw e
     } catch (e: IOException) {
         soapCallOnce(url, type, action, args, timeoutMs)
     }
@@ -126,8 +128,9 @@ private fun soapCallOnce(url: String, type: String, action: String, args: List<P
     try {
         c.outputStream.use { it.write(body) }
         val code = c.responseCode
+        if (c.contentLengthLong > MAX_DEVICE_RESPONSE_BYTES) throw ResponseTooLargeException(MAX_DEVICE_RESPONSE_BYTES)
         val stream = if (code in 200..299) c.inputStream else c.errorStream
-        val response = stream?.use { it.readBytes() } ?: ByteArray(0)
+        val response = stream?.use { it.readAtMost() } ?: ByteArray(0)
         if (code !in 200..299) throw soapFault(response, code)
         return soapOutArguments(response, action)
     } finally {
