@@ -176,6 +176,15 @@ class CastLockTest {
             assertTrue(waitFor { session.keepAwake }, "the TV plays again")
         }
 
+    // issue: BM-010
+    @Test fun aTvThatPlaysButReportsStoppedKeepsTheDeviceAwake() =
+        whileCasting(restAfterPauseMs = 60_000, restAfterEndMs = 1_500) { state, tv, session ->
+            tv.playWhileReportingStopped()
+            Thread.sleep(5_000) // longer than the rest time and several answers
+            assertTrue(session.keepAwake, "the position moves, so the TV plays")
+            assertTrue(state.playing, "shown as paused although it plays")
+        }
+
     // issue: BM-008
     @Test fun theDeviceMayRestWhenTheTvIsSwitchedOff() =
         whileCasting(restAfterPauseMs = 1_500, restAfterEndMs = 100) { _, tv, session ->

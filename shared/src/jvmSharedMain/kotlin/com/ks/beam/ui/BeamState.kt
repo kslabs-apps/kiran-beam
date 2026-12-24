@@ -309,19 +309,23 @@ class BeamState(
         poll?.cancel()
         poll = scope.launch {
             var failures = 0
+            var last = -1L // the position in the answer before
             while (isActive && cast === c) {
                 val result = runCatching { withContext(Dispatchers.IO) { c.position() to c.state() } }
                 result.onSuccess { (p, state) ->
                     failures = 0
                     position = p
+                    // Some Google TVs (Lumio) report STOPPED for a song they play: the position still moves.
+                    val moving = last >= 0 && p.seconds > last
+                    last = p.seconds
                     // A finished file: some TVs stop, others (Whale OS) report a pause at the end.
-                    if (state == "PLAYING" || state == "TRANSITIONING") active()
+                    if (state == "PLAYING" || state == "TRANSITIONING" || moving) active()
                     else ended = state != "PAUSED_PLAYBACK" || (p.durationSeconds > 0 && p.seconds >= p.durationSeconds - 1)
                     when (state) {
                         "PLAYING", "TRANSITIONING" -> playing = true
                         "PAUSED_PLAYBACK" -> playing = false
                         // Finished, or stopped from the TV's own remote.
-                        "STOPPED", "NO_MEDIA_PRESENT" -> if (p.seconds == 0L) playing = false
+                        "STOPPED", "NO_MEDIA_PRESENT" -> if (moving) playing = true else if (p.seconds == 0L) playing = false
                     }
                     lock?.changed()
                 }.onFailure {

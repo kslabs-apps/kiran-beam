@@ -80,6 +80,12 @@ class FakeRenderer(
     /** The file has played to its end: the TV reports [state] there. */
     fun finish(state: String) { relTime = "0:01:40"; lastState = state }
 
+    /** Plays on, but reports STOPPED, as some Google TVs do for a song. */
+    fun playWhileReportingStopped() { startedAt = System.currentTimeMillis(); lastState = "STOPPED" }
+    @Volatile private var startedAt = 0L
+    private fun reportedTime() = if (startedAt == 0L) relTime
+        else "0:00:%02d".format(((System.currentTimeMillis() - startedAt) / 1000).coerceAtMost(59))
+
     @Volatile private var slipsBackAt = 0L
     val transportState: String
         get() = if (slipsBackAt in 1..System.currentTimeMillis()) "PAUSED_PLAYBACK" else lastState
@@ -88,7 +94,7 @@ class FakeRenderer(
     @Volatile var volume = 30
 
     private fun responseArgs(action: String) = when (action) {
-        "GetPositionInfo" -> "<Track>1</Track><TrackDuration>0:01:40</TrackDuration><RelTime>$relTime</RelTime>"
+        "GetPositionInfo" -> "<Track>1</Track><TrackDuration>0:01:40</TrackDuration><RelTime>${reportedTime()}</RelTime>"
         "GetTransportInfo" -> "<CurrentTransportState>$transportState</CurrentTransportState><CurrentTransportStatus>OK</CurrentTransportStatus>"
         else -> ""
     }

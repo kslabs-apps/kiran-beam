@@ -23,6 +23,8 @@ tags: [plan, milestones]
 ## Found in the device tests, not built (2026-12-23)
 
 - **Volume slider and accessibility:** setting the slider through macOS accessibility changes nothing, while the arrow keys and a drag do. Check with VoiceOver and by hand; if it is Compose's limit, add "louder" and "quieter" actions as the position slider has for seeking.
+- **Mac, Local Network blocked:** macOS can block a newly built or updated app from the network without the app being told; it then finds no TV, although the TV is there (seen on 2026-12-24: the same build found it at once when started from a terminal that has the permission). When a Mac finds nothing, say so and name System Settings > Privacy & Security > Local Network, as the Windows app explains the firewall.
+- **A search that finds nothing** is not repeated by itself. Search again while the window is open and a file waits.
 - **"Forward 10 seconds"** and "Back 10 seconds" break into two lines on the phone, in Hindi too, and "Forward 10 seconds" in the Mac window's normal width.
 - **Name:** the window, the package and the installers still say "KS Beam", not Kiran Beam.
 - **Local network question (Android 17):** it appears before the app's first screen. Show the screen first and ask with a reason.
