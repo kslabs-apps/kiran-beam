@@ -98,6 +98,7 @@ import com.ks.beam.resources.devices_title
 import com.ks.beam.resources.error_format
 import com.ks.beam.resources.error_no_response
 import com.ks.beam.resources.error_refused
+import com.ks.beam.resources.error_unreadable
 import org.jetbrains.compose.resources.stringResource
 
 private val Accent = Color(0xFF7C5CFF)
@@ -388,6 +389,7 @@ private fun ColumnScope.CastPanel(state: BeamState, renderer: Renderer, fileName
 private fun ErrorBanner(error: BeamError, onClose: () -> Unit) {
     val text = when (error) {
         BeamError.Unsupported -> stringResource(Res.string.cast_unsupported)
+        BeamError.Unreadable -> stringResource(Res.string.error_unreadable)
         BeamError.NoResponse -> stringResource(Res.string.error_no_response)
         is BeamError.Format -> stringResource(Res.string.error_format, error.code)
         is BeamError.Refused -> stringResource(Res.string.error_refused, error.code)

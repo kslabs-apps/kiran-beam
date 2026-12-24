@@ -68,10 +68,10 @@ class GitHubUpdater(
     /** Starts the automatic schedule. */
     fun start() {
         scope.launch {
-            delay(AppUpdate.STARTUP_DELAY_MS)
+            delay(STARTUP_DELAY_MS)
             while (isActive) {
                 checkIfDue()
-                delay(AppUpdate.RECHECK_EVERY_MS)
+                delay(RECHECK_EVERY_MS)
             }
         }
     }
@@ -155,6 +155,8 @@ class GitHubUpdater(
     override fun openInstallPermissionSettings() = installer.openPermissionSettings()
 
     companion object {
+        private const val STARTUP_DELAY_MS = 10L * 1000
+        private const val RECHECK_EVERY_MS = 60L * 60 * 1000
         const val REPO = "kslabs-apps/kiran-beam"
         private const val AUTO_KEY = "update.auto"
         private const val LAST_CHECK_KEY = "update.lastCheck"

@@ -90,10 +90,14 @@ private class DesktopPlatform(
 
     // While a cast runs this computer is the TV's file server: the OS must not sleep.
     override fun castLock(session: CastSession): CastLock {
-        val awake = keepAwake()
+        val awake = AwakeWhile(keepAwake)
+        awake.set(session.keepAwake)
         val media = mediaSession(session)
         return object : CastLock {
-            override fun changed() { media?.changed() }
+            override fun changed() {
+                awake.set(session.keepAwake)
+                media?.changed()
+            }
             override fun close() {
                 media?.close()
                 awake.close()
@@ -112,6 +116,21 @@ private class DesktopPlatform(
         // so every text is looked up again in the new language.
         remember(language) { Locale.setDefault(Locale.forLanguageTag(language)) }
         key(language) { content() }
+    }
+}
+
+/** Holds [take]'s keep-awake while it is wanted: released when the TV rests, taken again when it plays. */
+internal class AwakeWhile(private val take: () -> AutoCloseable) : AutoCloseable {
+    private var held: AutoCloseable? = null
+
+    fun set(wanted: Boolean) {
+        if (wanted && held == null) held = take()
+        if (!wanted) close()
+    }
+
+    override fun close() {
+        held?.close()
+        held = null
     }
 }
 

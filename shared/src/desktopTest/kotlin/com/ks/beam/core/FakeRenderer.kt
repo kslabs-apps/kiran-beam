@@ -11,14 +11,23 @@ import java.util.concurrent.CopyOnWriteArrayList
  * A DLNA renderer for tests: serves a device description and records the SOAP actions it gets.
  * [faultFor] makes an action answer with a UPnP error code.
  */
-class FakeRenderer(private val faultFor: Map<String, Int> = emptyMap()) : AutoCloseable {
+class FakeRenderer(
+    private val faultFor: Map<String, Int> = emptyMap(),
+    private val id: String = "uuid:1234-abcd",
+    /** How long the TV takes to answer each control action, and to hand out its description. */
+    private val actionDelayMs: Long = 0,
+    private val descriptionDelayMs: Long = 0,
+    /** Reports "stopped" but pauses again 150 ms later, once per file, as Whale OS projectors do at times. */
+    private val pausesOnStop: Boolean = false,
+) : AutoCloseable {
     val actions = CopyOnWriteArrayList<Pair<String, String>>() // action to request body
     private val http = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
     val location: String get() = "http://127.0.0.1:${http.address.port}/desc.xml"
 
     init {
         http.createContext("/desc.xml") { ex ->
-            val body = DESCRIPTION.toByteArray()
+            Thread.sleep(descriptionDelayMs)
+            val body = DESCRIPTION.replace("uuid:1234-abcd", id).toByteArray()
             ex.sendResponseHeaders(200, body.size.toLong())
             ex.responseBody.use { it.write(body) }
         }
@@ -26,7 +35,16 @@ class FakeRenderer(private val faultFor: Map<String, Int> = emptyMap()) : AutoCl
             val soapAction = ex.requestHeaders.getFirst("SOAPACTION").orEmpty().trim('"')
             val action = soapAction.substringAfter('#')
             actions += action to ex.requestBody.readBytes().decodeToString()
+            Thread.sleep(actionDelayMs)
             val code = faultFor[action]
+            if (code == null) when (action) {
+                "Play" -> { lastState = "PLAYING"; slipsBackAt = 0 }
+                "Pause" -> lastState = "PAUSED_PLAYBACK"
+                "Stop" -> {
+                    slipsBackAt = if (pausesOnStop && lastState == "PLAYING") System.currentTimeMillis() + 150 else 0
+                    lastState = "STOPPED"
+                }
+            }
             val (status, body) = if (code != null) {
                 500 to envelope("<s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail>" +
                     "<UPnPError xmlns=\"urn:schemas-upnp-org:control-1-0\"><errorCode>$code</errorCode>" +
@@ -54,12 +72,30 @@ class FakeRenderer(private val faultFor: Map<String, Int> = emptyMap()) : AutoCl
         http.start()
     }
 
+    @Volatile private var lastState = "PLAYING"
+
+    /** Where in the 0:01:40 file the TV is. */
+    @Volatile var relTime = "0:00:42"
+
+    /** The file has played to its end: the TV reports [state] there. */
+    fun finish(state: String) { relTime = "0:01:40"; lastState = state }
+
+    /** Plays on, but reports STOPPED, as some Google TVs do for a song. */
+    fun playWhileReportingStopped() { startedAt = System.currentTimeMillis(); lastState = "STOPPED" }
+    @Volatile private var startedAt = 0L
+    private fun reportedTime() = if (startedAt == 0L) relTime
+        else "0:00:%02d".format(((System.currentTimeMillis() - startedAt) / 1000).coerceAtMost(59))
+
+    @Volatile private var slipsBackAt = 0L
+    val transportState: String
+        get() = if (slipsBackAt in 1..System.currentTimeMillis()) "PAUSED_PLAYBACK" else lastState
+
     /** The TV's volume as RenderingControl reports and sets it. */
     @Volatile var volume = 30
 
     private fun responseArgs(action: String) = when (action) {
-        "GetPositionInfo" -> "<Track>1</Track><TrackDuration>0:01:40</TrackDuration><RelTime>0:00:42</RelTime>"
-        "GetTransportInfo" -> "<CurrentTransportState>PLAYING</CurrentTransportState><CurrentTransportStatus>OK</CurrentTransportStatus>"
+        "GetPositionInfo" -> "<Track>1</Track><TrackDuration>0:01:40</TrackDuration><RelTime>${reportedTime()}</RelTime>"
+        "GetTransportInfo" -> "<CurrentTransportState>$transportState</CurrentTransportState><CurrentTransportStatus>OK</CurrentTransportStatus>"
         else -> ""
     }
 
@@ -95,8 +131,10 @@ class FakeRenderer(private val faultFor: Map<String, Int> = emptyMap()) : AutoCl
     }
 }
 
-/** Answers one SSDP M-SEARCH with a reply pointing at [location]; records the request. */
-class FakeSsdpResponder(private val location: String) : AutoCloseable {
+/** Answers an SSDP M-SEARCH with one reply for each of [devices] (USN device part to description address); records the request. */
+class FakeSsdpResponder(private val devices: List<Pair<String, String>>) : AutoCloseable {
+    constructor(location: String) : this(listOf("uuid:1234-abcd" to location))
+
     private val socket = DatagramSocket(InetSocketAddress(InetAddress.getLoopbackAddress(), 0))
     val address: InetSocketAddress get() = InetSocketAddress(InetAddress.getLoopbackAddress(), socket.localPort)
     @Volatile var lastRequest: String = ""
@@ -107,10 +145,12 @@ class FakeSsdpResponder(private val location: String) : AutoCloseable {
             val p = DatagramPacket(buf, buf.size)
             runCatching { socket.receive(p) }.onFailure { return@Thread }
             lastRequest = String(p.data, 0, p.length)
-            val reply = ("HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nEXT:\r\nLOCATION: $location\r\n" +
-                "ST: urn:schemas-upnp-org:service:AVTransport:1\r\n" +
-                "USN: uuid:1234-abcd::urn:schemas-upnp-org:service:AVTransport:1\r\n\r\n").toByteArray()
-            socket.send(DatagramPacket(reply, reply.size, p.socketAddress))
+            for ((id, location) in devices) {
+                val reply = ("HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nEXT:\r\nLOCATION: $location\r\n" +
+                    "ST: urn:schemas-upnp-org:service:AVTransport:1\r\n" +
+                    "USN: $id::urn:schemas-upnp-org:service:AVTransport:1\r\n\r\n").toByteArray()
+                runCatching { socket.send(DatagramPacket(reply, reply.size, p.socketAddress)) }
+            }
         }
     }.apply { isDaemon = true; start() }
 

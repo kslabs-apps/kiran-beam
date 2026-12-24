@@ -25,7 +25,8 @@ import com.ks.beam.ui.VOLUME_STEP
 /**
  * Runs while a cast is active (specs/plan-per-platform.md, step 2). The phone is the TV's file
  * server for the whole cast, so this keeps it reachable with the screen off: a foreground service
- * (the process is never frozen), a partial wake lock and Wi-Fi locks (no power-save stalls). Its
+ * (the process is never frozen) and, while the TV plays, a partial wake lock and Wi-Fi locks (no
+ * power-save stalls). Its
  * notification and the platform MediaSession give the lock screen, quick settings and headset
  * buttons play/pause, ±10 s, seeking and stop; every command goes to the cast through
  * [CastSession]. No dependency beyond the Android framework.
@@ -33,6 +34,7 @@ import com.ks.beam.ui.VOLUME_STEP
 class CastService : Service() {
     private lateinit var media: MediaSession
     private val locks = mutableListOf<() -> Unit>()
+    private var awake = false
     private var foreground = false
     private var shown: List<Any?>? = null
     private var volume: VolumeProvider? = null
@@ -55,7 +57,7 @@ class CastService : Service() {
             // controls treat it as casting. Its volume is set in update(), from the TV's.
             isActive = true
         }
-        holdLocks()
+        keepAwake(true)
         running = this
     }
 
@@ -68,8 +70,7 @@ class CastService : Service() {
 
     override fun onDestroy() {
         running = null
-        locks.forEach { it() }
-        locks.clear()
+        keepAwake(false)
         media.isActive = false
         media.release()
         super.onDestroy()
@@ -85,10 +86,17 @@ class CastService : Service() {
         }
     }
 
+    /** The locks are held only while [CastSession.keepAwake] asks for it; the notification stays for "play". */
+    private fun keepAwake(on: Boolean) {
+        if (on == awake) return
+        awake = on
+        if (on) holdLocks() else { locks.forEach { it() }; locks.clear() }
+    }
+
     private fun holdLocks() {
         val power = getSystemService(PowerManager::class.java)
         power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KSBeam:cast").apply {
-            // Released when the cast ends; the cap only guards against a cast that never ends.
+            // Released when the TV rests or the cast ends; the cap only guards against a cast that never ends.
             setReferenceCounted(false); acquire(WAKE_LOCK_CAP_MS)
             locks += { if (isHeld) release() }
         }
@@ -113,6 +121,7 @@ class CastService : Service() {
     /** Shows the session's current state in the notification and the MediaSession. */
     fun update() {
         val s = session
+        keepAwake(s?.keepAwake == true)
         updateVolume(s)
         val labels = s?.labels
         val channel = labels?.channel?.ifBlank { null } ?: applicationInfo.loadLabel(packageManager).toString()

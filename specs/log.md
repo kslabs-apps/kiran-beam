@@ -1,3 +1,15 @@
+# 2026-12-24
+
+* **Update**: the only TV that answers is chosen after 1.5 seconds instead of when the 3-second search ends, and the Mac and Windows apps let the computer sleep when the TV rests, as the phone does ([Casting](casting.md); [Issues](issues.md), BM-009).
+* **Update**: tested from the Mac and from an installed build on a Windows 11 laptop on a Google TV's own DLNA service ([Casting](casting.md), "Tested renderers"). Fixed: a TV that reports `STOPPED` while it plays a song (BM-010).
+
+# 2026-12-23
+
+* **Update**: a cast starts faster ([Casting](casting.md)): the last TV is asked directly and chosen while the search still runs, device descriptions are read side by side, and replacing a cast sends one `Stop` instead of two and never waits for another TV. The owner unpaused KS Beam for these changes only.
+* **Update**: first test on a real Whale OS projector from the Mac ([Casting](casting.md), "Tested renderers"). It led to four fixes for stopping and replacing a cast ([Issues](issues.md), BM-001 to BM-004), and to a list of improvements in the [plan to v1](plan-v1.md).
+* **Update**: the same projector tested from a Pixel ([Casting](casting.md)). Fixed: a message for a file that cannot be opened, and light status-bar icons ([Issues](issues.md), BM-006 and BM-007).
+* **Update**: the phone releases its wake lock and Wi-Fi locks when the TV rests ([Casting](casting.md), section 2; BM-008). Tested on a Pixel with the projector.
+
 # 2026-11-27
 
 * **Update**: [Releases](releases.md) follow the suite's new rule "DEV, test, approval, production" (KS-Suite 6170b83): DEV builds are rehearsals on `dev`, a production tag needs the owner's approval for KS Beam and that platform, a new ks-utility version never starts a release, and release notes record the ks-utility version. `v1.7.2` was the initial-rollout release.

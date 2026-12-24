@@ -11,6 +11,7 @@ import com.ks.beam.core.Position
 import com.ks.beam.core.Renderer
 import com.ks.beam.core.RendererFinder
 import com.ks.beam.core.UpnpException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,13 +22,21 @@ import kotlinx.coroutines.withContext
 
 sealed interface BeamError {
     data object Unsupported : BeamError
+    data object Unreadable : BeamError
     data object NoResponse : BeamError
     data class Format(val code: Int) : BeamError
     data class Refused(val code: Int) : BeamError
 }
 
 /** The interface's state. Runs network work on Dispatchers.IO; [scope] is the UI's scope. */
-class BeamState(internal val platform: BeamPlatform, private val scope: CoroutineScope) {
+class BeamState(
+    internal val platform: BeamPlatform,
+    private val scope: CoroutineScope,
+    private val finder: RendererFinder = RendererFinder(),
+    /** How long the device is kept awake for a TV that is paused or does not answer, and for one that has finished. */
+    private val restAfterPauseMs: Long = 10 * 60_000L,
+    private val restAfterEndMs: Long = 30_000L,
+) {
     var renderers by mutableStateOf(emptyList<Renderer>()); private set
     var searching by mutableStateOf(false); private set
     private var chosen by mutableStateOf<Renderer?>(null)
@@ -57,6 +66,12 @@ class BeamState(internal val platform: BeamPlatform, private val scope: Coroutin
     private var poll: Job? = null
     private var lock: CastLock? = null
 
+    /** When the TV last played or the user last used a control, and whether the file has ended since. */
+    private var activeAt = 0L
+    private var ended = false
+    private fun now() = System.nanoTime() / 1_000_000
+    private fun active() { activeAt = now(); ended = false }
+
     /** The control labels for OS media controls, set by the interface in its language. */
     var labels: CastLabels = CastLabels()
         set(value) {
@@ -72,6 +87,7 @@ class BeamState(internal val platform: BeamPlatform, private val scope: Coroutin
         override val position get() = this@BeamState.position
         override val labels get() = this@BeamState.labels
         override val volume get() = this@BeamState.volume
+        override val keepAwake get() = now() - activeAt < if (ended) restAfterEndMs else restAfterPauseMs
         override fun setVolume(level: Int) = this@BeamState.setVolume(level)
         override fun togglePlay() = this@BeamState.togglePlay()
         override fun seekBy(delta: Long) = this@BeamState.seekBy(delta)
@@ -99,7 +115,17 @@ class BeamState(internal val platform: BeamPlatform, private val scope: Coroutin
                             scope.launch { if (selected == null) selected = r }
                         }
                     }
-                    platform.searchLock().use { RendererFinder().find(onFound = report) }
+                    // The TV of the last cast is asked directly, beside the search, and chosen at once.
+                    val last = platform.settings.rememberedRenderer().takeIf { platform.extraRenderers.isEmpty() }
+                    if (last != null) launch {
+                        DeviceDescription.fetch(last.location, timeoutMs = 1500)?.takeIf { it.id == last.id }?.let { r ->
+                            report(r)
+                            scope.launch { if (selected == null) selected = r }
+                        }
+                    }
+                    // The only TV is chosen before the search ends, so a waiting file need not wait for it too.
+                    val only = { r: Renderer -> scope.launch { if (selected == null) selected = r }; Unit }
+                    platform.searchLock().use { finder.find(onOnly = only, onFound = report) }
                 }
             } finally {
                 searching = false
@@ -112,13 +138,38 @@ class BeamState(internal val platform: BeamPlatform, private val scope: Coroutin
     }
 
     fun chooseFileAndCast() {
-        scope.launch { platform.pickMedia()?.let(::castMedia) }
+        scope.launch { castFrom(platform::pickMedia) }
     }
+
+    /** What a new cast has to wait for: the cast it replaces, and the thread telling its TV to stop. */
+    private class Stopping(val cast: Cast, val thread: Thread)
+
+    /** The cast stopped last on each TV, by the TV's id; the TV may not have been told yet. */
+    private val stopping = mutableMapOf<String, Stopping>()
+
+    /** The cast that is starting: the TV may already play it although [cast] is not set yet. */
+    private var opening: Cast? = null
+
+    /** Counts casts and stops, so that a start overtaken by a newer one changes nothing. */
+    private var turn = 0
 
     /**
      * Casts [media] to the chosen renderer: from the file picker, a file dropped on the window, or
      * one opened with KS Beam. With no renderer chosen yet it waits in [pendingMedia].
      */
+    /** Casts the file [open] gives (null: the user chose none), or says that it could not be opened. */
+    suspend fun castFrom(open: suspend () -> MediaSource?) {
+        val media = try {
+            open()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = BeamError.Unreadable
+            null
+        }
+        media?.let(::castMedia)
+    }
+
     fun castMedia(media: MediaSource) {
         if (!Mime.isSupported(media.mimeType)) {
             error = BeamError.Unsupported
@@ -130,38 +181,50 @@ class BeamState(internal val platform: BeamPlatform, private val scope: Coroutin
             return
         }
         pendingMedia = null
-        // The cast being replaced is told to stop on its own thread; the new one waits for that,
-        // or the old "stop" could reach the TV after the new file has started and stop it.
-        val previous = stopCast()
+        // A cast is told to stop on its own thread. On the same TV the new one waits for that, also when
+        // the user stopped it just before, or the "stop" could arrive after the new file and stop it.
+        val replaced = stopCast(next = renderer)
+        val previous = stopping[renderer.id]
+        previous?.cast?.followed = true
+        val mine = turn
         scope.launch {
+            if (mine != turn) return@launch
             error = null
             starting = true
             try {
-                val started = withContext(Dispatchers.IO) {
-                    previous?.join(3000)
-                    val c = Cast(renderer, media)
+                val c = withContext(Dispatchers.IO) {
+                    previous?.thread?.join(3000)
+                    Cast(renderer, media)
+                }
+                if (mine != turn) return@launch c.discard()
+                opening = c
+                withContext(Dispatchers.IO) {
                     try {
-                        c.start(); c
+                        c.start(stopFirst = previous == null || previous !== replaced || !previous.cast.stopConfirmed)
                     } catch (e: Exception) {
                         c.close(); throw e
                     }
                 }
-                cast = started
+                if (mine != turn) return@launch // stopped or replaced meanwhile, which closed it
+                opening = null
+                cast = c
+                platform.settings.remember(renderer)
                 playing = true
                 position = Position(0, 0)
                 volume = null
+                active()
                 lock = platform.castLock(session)
-                startPolling(started)
-                if (started.hasVolume) {
-                    volume = runCatching { withContext(Dispatchers.IO) { started.volume() } }.getOrNull()
+                startPolling(c)
+                if (c.hasVolume) {
+                    volume = runCatching { withContext(Dispatchers.IO) { c.volume() } }.getOrNull()
                     lock?.changed()
                 }
             } catch (e: UpnpException) {
-                error = if (e.code == 714) BeamError.Format(e.code) else BeamError.Refused(e.code)
+                if (mine == turn) error = if (e.code == 714) BeamError.Format(e.code) else BeamError.Refused(e.code)
             } catch (e: Exception) {
-                error = BeamError.NoResponse
+                if (mine == turn) error = BeamError.NoResponse
             } finally {
-                starting = false
+                if (mine == turn) { opening = null; starting = false }
             }
         }
     }
@@ -169,6 +232,7 @@ class BeamState(internal val platform: BeamPlatform, private val scope: Coroutin
     fun togglePlay() {
         if (cast == null) return
         playing = !playing
+        active()
         lock?.changed()
         val play = playing
         control { c -> if (play) c.play() else c.pause() }
@@ -181,6 +245,7 @@ class BeamState(internal val platform: BeamPlatform, private val scope: Coroutin
         if (volume == null) return
         val target = level.coerceIn(0, 100)
         volume = target
+        active()
         lock?.changed()
         control { it.setVolume(target) }
     }
@@ -191,6 +256,7 @@ class BeamState(internal val platform: BeamPlatform, private val scope: Coroutin
         val max = position.durationSeconds.takeIf { it > 0 } ?: Long.MAX_VALUE
         val target = seconds.coerceIn(0, max)
         position = position.copy(seconds = target)
+        active()
         lock?.changed()
         control { it.seek(target) }
     }
@@ -201,19 +267,29 @@ class BeamState(internal val platform: BeamPlatform, private val scope: Coroutin
      * Stops the cast and waits up to [waitMs] for the TV to be told, for when the app is quitting:
      * the process would otherwise end before the TV hears "stop" and keep reading a closed server.
      */
-    fun stopBeforeExit(waitMs: Long = 2000) { stopCast()?.join(waitMs) }
+    fun stopBeforeExit(waitMs: Long = 2000) {
+        stopCast()
+        val end = System.nanoTime() + waitMs * 1_000_000
+        stopping.values.forEach { it.thread.join(((end - System.nanoTime()) / 1_000_000).coerceAtLeast(1)) }
+    }
 
-    private fun stopCast(): Thread? {
+    /** Ends the running cast, or the one that is starting; [next] is the TV of the file that follows, if one does. */
+    private fun stopCast(next: Renderer? = null): Stopping? {
         poll?.cancel()
         poll = null
         lock?.close()
         lock = null
-        val c = cast ?: return null
+        turn++
+        starting = false
+        val c = cast ?: opening ?: return null
         cast = null
+        opening = null
         playing = false
         volume = null
         // Not on [scope]: stop() also runs while the interface's scope is being cancelled.
-        return Thread({ runCatching { c.close() } }, "ks-beam-stop").apply { start() }
+        val sameTv = next?.id == c.renderer.id
+        val thread = Thread({ runCatching { if (sameTv) c.close() else c.closeForGood() } }, "ks-beam-stop")
+        return Stopping(c, thread.apply { start() }).also { stopping[c.renderer.id] = it }
     }
 
     private fun control(action: (Cast) -> Unit) {
@@ -233,20 +309,28 @@ class BeamState(internal val platform: BeamPlatform, private val scope: Coroutin
         poll?.cancel()
         poll = scope.launch {
             var failures = 0
+            var last = -1L // the position in the answer before
             while (isActive && cast === c) {
                 val result = runCatching { withContext(Dispatchers.IO) { c.position() to c.state() } }
                 result.onSuccess { (p, state) ->
                     failures = 0
                     position = p
+                    // Some Google TVs (Lumio) report STOPPED for a song they play: the position still moves.
+                    val moving = last >= 0 && p.seconds > last
+                    last = p.seconds
+                    // A finished file: some TVs stop, others (Whale OS) report a pause at the end.
+                    if (state == "PLAYING" || state == "TRANSITIONING" || moving) active()
+                    else ended = state != "PAUSED_PLAYBACK" || (p.durationSeconds > 0 && p.seconds >= p.durationSeconds - 1)
                     when (state) {
                         "PLAYING", "TRANSITIONING" -> playing = true
                         "PAUSED_PLAYBACK" -> playing = false
                         // Finished, or stopped from the TV's own remote.
-                        "STOPPED", "NO_MEDIA_PRESENT" -> if (p.seconds == 0L) playing = false
+                        "STOPPED", "NO_MEDIA_PRESENT" -> if (moving) playing = true else if (p.seconds == 0L) playing = false
                     }
                     lock?.changed()
                 }.onFailure {
                     if (++failures >= 5) error = BeamError.NoResponse
+                    lock?.changed()
                 }
                 delay(1000)
             }
