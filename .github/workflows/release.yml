@@ -51,7 +51,6 @@ jobs:
       tv-module: ":tv:google-tv"
       mac-module: ":desktop:mac"
       windows-module: ":desktop:windows"
-      beta-platforms: "windows"
       known-limits: |
         mac: Needs a Mac with Apple Silicon.
       test-tasks: ":shared:desktopTest :shared:check"
