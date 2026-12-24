@@ -46,6 +46,7 @@ class ExoTarget(context: Context, private val onShow: (NowShowing?) -> Unit) : P
     @Volatile private var cachedPosition = 0L
     @Volatile private var cachedDuration = 0L
     @Volatile private var cachedState = TransportState.NO_MEDIA_PRESENT
+    @Volatile private var cachedFailed = false
     @Volatile private var photo: NowShowing.Photo? = null
     @Volatile private var photoPlaying = false
     @Volatile private var title = ""
@@ -61,6 +62,7 @@ class ExoTarget(context: Context, private val onShow: (NowShowing?) -> Unit) : P
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) = refresh()
             override fun onPlayerError(error: PlaybackException) {
+                cachedFailed = true
                 onShow(NowShowing.CannotPlay(title))
                 refresh()
             }
@@ -78,7 +80,7 @@ class ExoTarget(context: Context, private val onShow: (NowShowing?) -> Unit) : P
         cachedDuration = player.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0
         cachedState = when {
             player.mediaItemCount == 0 -> TransportState.NO_MEDIA_PRESENT
-            player.playerError != null -> TransportState.STOPPED
+            cachedFailed || player.playerError != null -> TransportState.STOPPED
             player.playbackState == Player.STATE_BUFFERING -> TransportState.TRANSITIONING
             player.playbackState == Player.STATE_READY && player.playWhenReady -> TransportState.PLAYING
             player.playbackState == Player.STATE_READY -> TransportState.PAUSED_PLAYBACK
@@ -88,24 +90,30 @@ class ExoTarget(context: Context, private val onShow: (NowShowing?) -> Unit) : P
 
     private fun onMain(block: () -> Unit) { main.post { block(); refresh() } }
 
-    override fun load(url: String, title: String, mimeType: String?) = onMain {
-        this.title = title
-        if (mimeType?.startsWith("image/") == true) {
-            player.stop()
-            player.clearMediaItems()
-            photoPlaying = false
-            photo = NowShowing.Photo(url, title).also(onShow)
-        } else {
-            photo = null
-            val item = MediaItem.Builder()
-                .setUri(url)
-                .apply { if (mimeType != null) setMimeType(mimeType) }
-                .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
-                .build()
-            player.setMediaItem(item)
-            player.playWhenReady = false
-            player.prepare()
-            onShow(NowShowing.Media(title))
+    override fun load(url: String, title: String, mimeType: String?) {
+        cachedFailed = false
+        cachedPosition = 0
+        cachedDuration = 0
+        onMain {
+            cachedFailed = false
+            this.title = title
+            if (mimeType?.startsWith("image/") == true) {
+                player.stop()
+                player.clearMediaItems()
+                photoPlaying = false
+                photo = NowShowing.Photo(url, title).also(onShow)
+            } else {
+                photo = null
+                val item = MediaItem.Builder()
+                    .setUri(url)
+                    .apply { if (mimeType != null) setMimeType(mimeType) }
+                    .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
+                    .build()
+                player.setMediaItem(item)
+                player.playWhenReady = false
+                player.prepare()
+                onShow(NowShowing.Media(title))
+            }
         }
     }
 
@@ -120,12 +128,16 @@ class ExoTarget(context: Context, private val onShow: (NowShowing?) -> Unit) : P
 
     override fun pause() = onMain { if (photo == null) player.pause() }
 
-    override fun stop() = onMain {
-        photo = null
-        photoPlaying = false
-        player.stop()
-        player.clearMediaItems()
-        onShow(null)
+    override fun stop() {
+        cachedFailed = false
+        onMain {
+            cachedFailed = false
+            photo = null
+            photoPlaying = false
+            player.stop()
+            player.clearMediaItems()
+            onShow(null)
+        }
     }
 
     override fun seek(positionMs: Long) = onMain { if (photo == null) player.seekTo(positionMs.coerceAtLeast(0)) }
@@ -133,6 +145,7 @@ class ExoTarget(context: Context, private val onShow: (NowShowing?) -> Unit) : P
     override val positionMs: Long get() = cachedPosition
     override val durationMs: Long get() = cachedDuration
     override val state: TransportState get() = cachedState
+    override val failed: Boolean get() = cachedFailed
 
     @Volatile private var level = 100
     @Volatile private var silent = false

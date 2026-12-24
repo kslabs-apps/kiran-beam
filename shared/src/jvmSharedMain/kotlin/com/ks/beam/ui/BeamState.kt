@@ -36,6 +36,13 @@ class BeamState(
     /** How long the device is kept awake for a TV that is paused or does not answer, and for one that has finished. */
     private val restAfterPauseMs: Long = 10 * 60_000L,
     private val restAfterEndMs: Long = 30_000L,
+    /** A search that finds nothing is repeated after this pause, at most [searchRepeats] times. */
+    private val searchAgainAfterMs: Long = 5_000L,
+    private val searchRepeats: Int = 20,
+    /** How long a TV may take to ask for the file before the interface explains what may block it. */
+    private val explainAfterMs: Long = 5_000L,
+    /** Consecutive stopped-at-zero polls after the TV fetched a non-image file before treating it as unplayable. */
+    private val refuseAfterStoppedPolls: Int = 3,
 ) {
     var renderers by mutableStateOf(emptyList<Renderer>()); private set
     var searching by mutableStateOf(false); private set
@@ -57,8 +64,11 @@ class BeamState(
     /** The TV's volume, 0 to 100; null when it can't be read or set (no RenderingControl). */
     var volume by mutableStateOf<Int?>(null); private set
     var error by mutableStateOf<BeamError?>(null)
-    /** Show the Windows firewall explanation when no TV is found. */
-    val explainFirewall: Boolean get() = platform.explainFirewall
+    /** The last search found nothing. Stays true while it is repeated, so the explanation can be read. */
+    var nothingFound by mutableStateOf(false); private set
+    /** The TV took the cast but has not asked for the file: this device may be blocking it. */
+    var tvCannotRead by mutableStateOf(false); private set
+    val networkHelp: NetworkHelp get() = platform.networkHelp
 
     var languageChoice by mutableStateOf(platform.settings.languageChoice()); private set
     val language: String get() = resolveLanguage(languageChoice, platform.systemLanguages)
@@ -81,8 +91,8 @@ class BeamState(
         }
 
     private val session = object : CastSession {
-        override val rendererName get() = cast?.renderer?.name.orEmpty()
-        override val title get() = cast?.media?.name.orEmpty()
+        override val rendererName get() = (incoming?.first ?: cast?.renderer)?.name.orEmpty()
+        override val title get() = (incoming?.second ?: cast?.media)?.name.orEmpty()
         override val playing get() = this@BeamState.playing
         override val position get() = this@BeamState.position
         override val labels get() = this@BeamState.labels
@@ -100,8 +110,17 @@ class BeamState(
         platform.settings.setLanguageChoice(choice)
     }
 
-    fun search() {
+    private var again: Job? = null
+
+    /**
+     * Searches, and repeats a search that finds nothing: a TV may be starting, or the user may be
+     * allowing KS Beam in the system's settings. The repeats end, so a phone left open does not search on.
+     */
+    fun search() = search(searchRepeats)
+
+    private fun search(repeats: Int) {
         if (searching) return
+        again?.cancel()
         searching = true
         scope.launch {
             val found = mutableListOf<Renderer>()
@@ -133,6 +152,8 @@ class BeamState(
                 renderers = renderers.filter { r -> found.any { it.id == r.id } || r.id == cast?.renderer?.id }
                 if (selected != null && renderers.none { it.id == selected?.id }) selected = null
                 if (selected == null && renderers.size == 1) selected = renderers.first()
+                nothingFound = renderers.isEmpty()
+                if (nothingFound && repeats > 0) again = scope.launch { delay(searchAgainAfterMs); search(repeats - 1) }
             }
         }
     }
@@ -146,6 +167,22 @@ class BeamState(
 
     /** The cast stopped last on each TV, by the TV's id; the TV may not have been told yet. */
     private val stopping = mutableMapOf<String, Stopping>()
+
+    /** What the cast that is starting shows, until the TV has taken it. */
+    private var incoming: Pair<Renderer, MediaSource>? = null
+
+    /**
+     * Takes the platform's cast lock, if it is not held. Without one the cast still runs: Android
+     * refuses a foreground service to an app that is not on screen.
+     */
+    private fun takeLock() {
+        if (lock == null) lock = runCatching { platform.castLock(session) }.getOrNull()
+    }
+
+    private fun releaseLock() {
+        lock?.close()
+        lock = null
+    }
 
     /** The cast that is starting: the TV may already play it although [cast] is not set yet. */
     private var opening: Cast? = null
@@ -187,6 +224,12 @@ class BeamState(
         val previous = stopping[renderer.id]
         previous?.cast?.followed = true
         val mine = turn
+        // Taken now, while the app is on screen, and kept when a file replaces another: later the
+        // phone may be locked, and Android would refuse it (BM-011).
+        incoming = renderer to media
+        active()
+        takeLock()
+        lock?.changed()
         scope.launch {
             if (mine != turn) return@launch
             error = null
@@ -207,13 +250,15 @@ class BeamState(
                 }
                 if (mine != turn) return@launch // stopped or replaced meanwhile, which closed it
                 opening = null
+                incoming = null
                 cast = c
                 platform.settings.remember(renderer)
                 playing = true
                 position = Position(0, 0)
                 volume = null
                 active()
-                lock = platform.castLock(session)
+                takeLock()
+                lock?.changed()
                 startPolling(c)
                 if (c.hasVolume) {
                     volume = runCatching { withContext(Dispatchers.IO) { c.volume() } }.getOrNull()
@@ -224,7 +269,7 @@ class BeamState(
             } catch (e: Exception) {
                 if (mine == turn) error = BeamError.NoResponse
             } finally {
-                if (mine == turn) { opening = null; starting = false }
+                if (mine == turn) { opening = null; incoming = null; starting = false; if (cast == null) releaseLock() }
             }
         }
     }
@@ -277,10 +322,11 @@ class BeamState(
     private fun stopCast(next: Renderer? = null): Stopping? {
         poll?.cancel()
         poll = null
-        lock?.close()
-        lock = null
+        incoming = null
+        if (next == null) releaseLock() // a file that follows keeps it
         turn++
         starting = false
+        tvCannotRead = false
         val c = cast ?: opening ?: return null
         cast = null
         opening = null
@@ -310,14 +356,39 @@ class BeamState(
         poll = scope.launch {
             var failures = 0
             var last = -1L // the position in the answer before
+            var everPlayed = false
+            var stoppedBeforePlay = 0
+            val since = now()
             while (isActive && cast === c) {
-                val result = runCatching { withContext(Dispatchers.IO) { c.position() to c.state() } }
-                result.onSuccess { (p, state) ->
+                val result = runCatching { withContext(Dispatchers.IO) { c.position() to c.transportInfo() } }
+                if (cast !== c) return@launch
+                var refused = false
+                result.onSuccess { (p, info) ->
+                    val state = info.state
+                    if (info.status.equals("ERROR_OCCURRED", ignoreCase = true)) {
+                        error = BeamError.Format(714)
+                        stopCast()
+                        refused = true
+                        return@onSuccess
+                    }
                     failures = 0
                     position = p
                     // Some Google TVs (Lumio) report STOPPED for a song they play: the position still moves.
                     val moving = last >= 0 && p.seconds > last
                     last = p.seconds
+                    if (state == "PLAYING" || moving || p.seconds > 0) everPlayed = true
+                    if (!everPlayed && c.fetched && !c.media.mimeType.startsWith("image/") &&
+                        (state == "STOPPED" || state == "NO_MEDIA_PRESENT") && p.seconds == 0L && !moving
+                    ) {
+                        if (++stoppedBeforePlay >= refuseAfterStoppedPolls) {
+                            error = BeamError.Format(714)
+                            stopCast()
+                            refused = true
+                            return@onSuccess
+                        }
+                    } else if (state == "TRANSITIONING" || state == "PLAYING" || moving || p.seconds > 0) {
+                        stoppedBeforePlay = 0
+                    }
                     // A finished file: some TVs stop, others (Whale OS) report a pause at the end.
                     if (state == "PLAYING" || state == "TRANSITIONING" || moving) active()
                     else ended = state != "PAUSED_PLAYBACK" || (p.durationSeconds > 0 && p.seconds >= p.durationSeconds - 1)
@@ -332,6 +403,8 @@ class BeamState(
                     if (++failures >= 5) error = BeamError.NoResponse
                     lock?.changed()
                 }
+                if (refused) return@launch
+                tvCannotRead = !c.fetched && now() - since >= explainAfterMs
                 delay(1000)
             }
         }

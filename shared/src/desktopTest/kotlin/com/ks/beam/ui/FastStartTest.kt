@@ -45,10 +45,10 @@ class FastStartTest {
     }
 
     /** Runs [test] with a state whose scope has one thread, as the interface's has. */
-    private fun withState(platform: BeamPlatform, finder: RendererFinder = RendererFinder(), test: (BeamState) -> Unit) {
+    private fun withState(platform: BeamPlatform, finder: RendererFinder = RendererFinder(), searchRepeats: Int = 0, explainAfterMs: Long = 5_000, test: (BeamState) -> Unit) {
         val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
         val scope = CoroutineScope(SupervisorJob() + main)
-        try { test(BeamState(platform, scope, finder)) } finally { scope.cancel(); main.close() }
+        try { test(BeamState(platform, scope, finder, searchAgainAfterMs = 300, searchRepeats = searchRepeats, explainAfterMs = explainAfterMs)) } finally { scope.cancel(); main.close() }
     }
 
     private fun remembered(id: String, tv: FakeRenderer) = mapOf("lastRendererId" to id, "lastRenderer" to tv.location)
@@ -152,6 +152,47 @@ class FastStartTest {
                     assertEquals("waiting.mp4", state.pendingMedia?.name)
                 }
             }
+        }
+    }
+
+    @Test fun aTvThatComesLaterIsFoundWithoutAskingAgain() {
+        val answers = CopyOnWriteArrayList<Pair<String, String>>()
+        FakeRenderer().use { tv ->
+            FakeSsdpResponder(answers).use { ssdp ->
+                withState(TestPlatform(), finder(ssdp), searchRepeats = 5) { state ->
+                    state.castMedia(BytesMedia("waiting.mp4", ByteArray(4096)))
+                    state.search()
+                    assertTrue(waitFor { state.nothingFound }, "an empty search was not reported")
+                    answers += "uuid:1234-abcd" to tv.location // the TV is switched on
+                    assertTrue(waitFor { state.searching })
+                    assertTrue(state.nothingFound, "the explanation went away while searching again")
+                    assertTrue(waitFor { state.cast != null }, "the waiting file was not cast: ${state.error}")
+                    assertTrue(waitFor { !state.searching && !state.nothingFound })
+                }
+            }
+        }
+    }
+
+    @Test fun repeatedSearchesEnd() = FakeSsdpResponder(emptyList()).use { ssdp ->
+        withState(TestPlatform(), finder(ssdp), searchRepeats = 1) { state ->
+            state.search()
+            assertTrue(waitFor { !state.searching })
+            assertTrue(waitFor(1_500) { state.searching }, "it did not search again")
+            assertTrue(waitFor { !state.searching })
+            Thread.sleep(1_000)
+            assertTrue(!state.searching, "it searched more often than it should")
+        }
+    }
+
+    @Test fun aTvThatDoesNotReadTheFileIsReported() = FakeRenderer().use { tv ->
+        withState(TestPlatform(), explainAfterMs = 1_500) { state ->
+            state.selected = assertNotNull(DeviceDescription.fetch(tv.location))
+            state.castMedia(BytesMedia("film.mp4", ByteArray(4096)))
+            assertTrue(waitFor { state.cast != null }, "cast: ${state.error}")
+            assertTrue(!state.tvCannotRead, "reported at once")
+            assertTrue(waitFor(5_000) { state.tvCannotRead }, "not reported")
+            java.net.URI(state.cast!!.url).toURL().readBytes() // the user allowed it: the TV reads
+            assertTrue(waitFor(3_000) { !state.tvCannotRead }, "still reported after the TV read the file")
         }
     }
 

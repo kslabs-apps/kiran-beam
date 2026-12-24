@@ -79,6 +79,9 @@ class Cast(
     fun setVolume(level: Int) { rendering?.setVolume(level) }
     val url: String = server.publish(media)
 
+    /** True once the renderer has asked this device for the file. */
+    val fetched: Boolean get() = server.asked
+
     /** True once [close] ran and the renderer answered its "stop". */
     @Volatile var stopConfirmed = false; private set
     private var closed = false
@@ -100,6 +103,7 @@ class Cast(
     fun pause() = transport.pause()
     fun seek(seconds: Long) = transport.seek(seconds)
     fun position(): Position = transport.position()
+    fun transportInfo(): TransportInfo = transport.transportInfo()
     fun state(): String = transport.state()
 
     /** Stops the renderer (best effort) and the file server. */
