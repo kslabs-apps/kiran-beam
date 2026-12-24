@@ -11,10 +11,11 @@ Code: `shared/src/jvmSharedMain/kotlin/com/ks/beam/core/`. Standards: UPnP Devic
 
 ## 1. Find renderers (`SsdpDiscovery`)
 
-- Send an SSDP `M-SEARCH` to `239.255.255.250:1900` with `ST: urn:schemas-upnp-org:service:AVTransport:1` and `MX: 2`, from every IPv4 network interface that is up, not loopback and supports multicast, twice (UDP may drop one).
+- Send an SSDP `M-SEARCH` to `239.255.255.250:1900` with `ST: urn:schemas-upnp-org:service:AVTransport:1` and `MX: 1`, from every IPv4 network interface that is up, not loopback and supports multicast, twice (UDP may drop one).
 - Collect the unicast replies for 3 seconds. Each reply's `LOCATION` header names the device description; replies with the same `USN` device part are one device.
 - Fetch each description (`DeviceDescription.parse`): `friendlyName`, `manufacturer`, `modelName`, `UDN`, and the `controlURL` of the `AVTransport` service, resolved against `URLBase` or the description's address. Up to 8 are read side by side, and each device is listed as soon as its own is read, so a slow device does not hold up the others; the search waits at most 3 seconds after its end for the last ones. Devices without an `AVTransport` service are skipped. The parser refuses DOCTYPE declarations and does not expand entities.
 - **The last TV:** when a cast starts, its TV's `UDN` and description address are saved in the app's settings. The next search also asks that address directly (1.5 seconds to connect, 1.5 to answer) and chooses the TV as soon as it answers with the same `UDN`, unless the user has chosen one already. A file that waits for a TV is then cast to it, as when only one TV is found. If the address has changed, the search finds the TV as before. Not used with a test renderer (`extraRenderers`).
+- **The only TV:** when 1.5 seconds have passed and exactly one device has answered, it is chosen without waiting for the search to end, unless one is chosen already. A second device that has answered but whose description is still unread prevents this. The search goes on, so a later TV is still listed.
 - Android needs a Wi-Fi multicast lock while searching (`CHANGE_WIFI_MULTICAST_STATE`), released when the search ends.
 
 ## 2. Serve the file (`MediaServer`)
@@ -27,6 +28,7 @@ Code: `shared/src/jvmSharedMain/kotlin/com/ks/beam/core/`. Standards: UPnP Devic
   - Android phone: `CastService`, a `connectedDevice` foreground service (the process is never frozen), a partial wake lock (capped at 6 hours) and Wi-Fi locks. The locks are released 30 seconds after the file ends, and 10 minutes after a pause or the TV's last answer (`CastSession.keepAwake`); a control, or the TV playing again, takes them back. The service and its notification stay until the cast ends. Its media notification and a platform `MediaSession`, marked as remote playback, give the lock screen and quick settings play/pause, ±10 s, the seek bar and stop. Headset and keyboard media keys do not reach it: Android sends them only to an app playing audio on the phone.
   - macOS: an IOKit power assertion (`PreventUserIdleSystemSleep`); the display may sleep.
   - Windows: `SetThreadExecutionState(ES_SYSTEM_REQUIRED)` on a thread held for the cast.
+  - Both computers follow the same `CastSession.keepAwake` as the phone: they may sleep 30 seconds after the file ends and 10 minutes after a pause or the TV's last answer, and are kept awake again when the TV plays or a control is used.
   - The cast ends when the interface goes (window closed, app swiped away), which releases the lock.
 
 ## 3. Play (`AvTransport`)

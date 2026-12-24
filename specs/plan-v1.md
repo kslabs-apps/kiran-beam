@@ -23,10 +23,8 @@ tags: [plan, milestones]
 ## Found in the device tests, not built (2026-12-23)
 
 - **Volume slider and accessibility:** setting the slider through macOS accessibility changes nothing, while the arrow keys and a drag do. Check with VoiceOver and by hand; if it is Compose's limit, add "louder" and "quieter" actions as the position slider has for seeking.
-- **First cast to a new TV** still waits for the whole 3-second search when only one TV answers. Try choosing it about 1 second after the first answer, when no other TV has answered.
 - **"Forward 10 seconds"** and "Back 10 seconds" break into two lines on the phone, in Hindi too, and "Forward 10 seconds" in the Mac window's normal width.
 - **Name:** the window, the package and the installers still say "KS Beam", not Kiran Beam.
-- **Computers after the end of a file:** the phone now rests when the TV does (`CastSession.keepAwake`); the Mac and Windows apps still keep the computer awake until "Stop casting". `DesktopApp.castLock` can use the same flag.
 - **Local network question (Android 17):** it appears before the app's first screen. Show the screen first and ask with a reason.
 - **DEV id:** debug builds use the production id `com.ks.beam`; the suite's device tests need `com.ks.beam.dev`. The phone test used a Gradle init script for it.
 - **Updater:** still the app's own GitHub updater; the other apps use ks-core's shared one.

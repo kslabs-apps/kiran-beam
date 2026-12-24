@@ -127,6 +127,34 @@ class FastStartTest {
         }
     }
 
+    @Test fun theOnlyTvIsChosenBeforeTheSearchEnds() = FakeRenderer().use { tv ->
+        FakeSsdpResponder(tv.location).use { ssdp ->
+            withState(TestPlatform(), finder(ssdp)) { state ->
+                state.castMedia(BytesMedia("waiting.mp4", ByteArray(4096)))
+                state.search()
+                assertTrue(waitFor(2_500) { state.cast != null }, "the waiting file was not cast: ${state.error}")
+                assertTrue(state.searching, "it was cast only when the search ended")
+                assertEquals("waiting.mp4", state.cast?.media?.name)
+            }
+        }
+    }
+
+    @Test fun noTvIsChosenForTheUserWhenTwoAnswer() = FakeRenderer(id = "uuid:slow", descriptionDelayMs = 2_000).use { slow ->
+        FakeRenderer(id = "uuid:quick").use { quick ->
+            // The slow one has answered the search, but not yet said what it is.
+            FakeSsdpResponder(listOf("uuid:quick" to quick.location, "uuid:slow" to slow.location)).use { ssdp ->
+                withState(TestPlatform(), finder(ssdp)) { state ->
+                    state.castMedia(BytesMedia("waiting.mp4", ByteArray(4096)))
+                    state.search()
+                    assertTrue(waitFor { !state.searching })
+                    assertEquals(2, state.renderers.size)
+                    assertEquals(null, state.selected)
+                    assertEquals("waiting.mp4", state.pendingMedia?.name)
+                }
+            }
+        }
+    }
+
     private fun commands(tv: FakeRenderer) = tv.actions.map { it.first }.filter { !it.startsWith("Get") }
 
     private fun replaceACast(first: FakeRenderer, second: FakeRenderer): Long {

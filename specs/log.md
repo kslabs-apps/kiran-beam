@@ -1,3 +1,7 @@
+# 2026-12-24
+
+* **Update**: the only TV that answers is chosen after 1.5 seconds instead of when the 3-second search ends, and the Mac and Windows apps let the computer sleep when the TV rests, as the phone does ([Casting](casting.md); [Issues](issues.md), BM-009).
+
 # 2026-12-23
 
 * **Update**: a cast starts faster ([Casting](casting.md)): the last TV is asked directly and chosen while the search still runs, device descriptions are read side by side, and replacing a cast sends one `Stop` instead of two and never waits for another TV. The owner unpaused KS Beam for these changes only.

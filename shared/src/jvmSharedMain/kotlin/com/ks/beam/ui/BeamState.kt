@@ -123,7 +123,9 @@ class BeamState(
                             scope.launch { if (selected == null) selected = r }
                         }
                     }
-                    platform.searchLock().use { finder.find(onFound = report) }
+                    // The only TV is chosen before the search ends, so a waiting file need not wait for it too.
+                    val only = { r: Renderer -> scope.launch { if (selected == null) selected = r }; Unit }
+                    platform.searchLock().use { finder.find(onOnly = only, onFound = report) }
                 }
             } finally {
                 searching = false

@@ -10,18 +10,35 @@ class RendererFinder(private val ssdp: SsdpDiscovery = SsdpDiscovery()) {
      * being read. Calls [onFound] once per renderer as soon as its description is read: one call at
      * a time, on a thread of its own, never after this returns. Descriptions are read side by side,
      * so one slow device does not hold up the others.
+     *
+     * [onOnly] is called at most once, with the one renderer that answered, when [aloneAfterMs] have
+     * passed and no other device has answered (one whose description is still unread counts as another).
      */
-    fun find(timeoutMs: Int = 3000, onFound: (Renderer) -> Unit) {
+    fun find(
+        timeoutMs: Int = 3000,
+        aloneAfterMs: Long = ALONE_AFTER_MS,
+        onOnly: (Renderer) -> Unit = {},
+        onFound: (Renderer) -> Unit,
+    ) {
         val seen = mutableSetOf<String>()
         val readers = Executors.newFixedThreadPool(READERS) { r -> Thread(r, "ks-beam-find").apply { isDaemon = true } }
         val lock = Any()
         var done = false
+        var waited = false
+        var told = false
+        val found = mutableListOf<Renderer>()
+        fun tellIfAlone() = synchronized(lock) {
+            if (waited && !done && !told && seen.size == 1 && found.size == 1) { told = true; onOnly(found.single()) }
+        }
+        val timer = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "ks-beam-alone").apply { isDaemon = true } }
         try {
+            timer.schedule({ synchronized(lock) { waited = true }; tellIfAlone() }, aloneAfterMs, TimeUnit.MILLISECONDS)
             ssdp.search(timeoutMs = timeoutMs) { reply ->
-                if (seen.add(reply.deviceId.ifEmpty { reply.location })) {
+                if (synchronized(lock) { seen.add(reply.deviceId.ifEmpty { reply.location }) }) {
                     readers.execute {
                         val renderer = DeviceDescription.fetch(reply.location) ?: return@execute
-                        synchronized(lock) { if (!done) onFound(renderer) }
+                        synchronized(lock) { if (!done) { found += renderer; onFound(renderer) } }
+                        tellIfAlone()
                     }
                 }
             }
@@ -30,6 +47,7 @@ class RendererFinder(private val ssdp: SsdpDiscovery = SsdpDiscovery()) {
         } finally {
             synchronized(lock) { done = true }
             readers.shutdownNow()
+            timer.shutdownNow()
         }
     }
 
@@ -37,6 +55,8 @@ class RendererFinder(private val ssdp: SsdpDiscovery = SsdpDiscovery()) {
         /** Descriptions read at the same time, at most. */
         const val READERS = 8
         const val LAST_DESCRIPTIONS_MS = 3000L
+        /** The search asks devices to answer within 1 second (MX); half a second more for the network. */
+        const val ALONE_AFTER_MS = 1500L
     }
 }
 
