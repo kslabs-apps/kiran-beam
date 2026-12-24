@@ -30,7 +30,9 @@ class CastLockTest {
         }
         override val systemLanguages = listOf("en")
         override suspend fun pickMedia(): MediaSource = BytesMedia("clip.mp4", ByteArray(4096))
+        var refuse = false
         override fun castLock(session: CastSession): CastLock {
+            if (refuse) throw IllegalStateException("not allowed from the background")
             taken.incrementAndGet()
             this.session = session
             return object : CastLock {
@@ -94,6 +96,69 @@ class CastLockTest {
                 scope.cancel()
             }
         }
+    }
+
+    private fun withTv(tv: FakeRenderer, platform: TestPlatform = TestPlatform(), test: (BeamState, TestPlatform) -> Unit) = tv.use {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val state = BeamState(platform, scope)
+            state.selected = assertNotNull(DeviceDescription.fetch(tv.location))
+            test(state, platform)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    // issue: BM-011
+    @Test fun aFileThatReplacesAnotherKeepsTheLock() = withTv(FakeRenderer(actionDelayMs = 100)) { state, platform ->
+        state.castMedia(BytesMedia("first.mp4", ByteArray(4096)))
+        assertEquals(1, platform.taken.get(), "the lock was not taken at once")
+        assertEquals("first.mp4", platform.session?.title)
+        assertTrue(waitFor { state.cast?.media?.name == "first.mp4" }, "first cast: ${state.error}")
+        platform.refuse = true // the phone is locked now
+        state.castMedia(BytesMedia("second.mp4", ByteArray(4096)))
+        assertEquals("second.mp4", platform.session?.title)
+        assertTrue(waitFor { state.cast?.media?.name == "second.mp4" }, "second cast: ${state.error}")
+        assertEquals(0, platform.closed.get(), "the lock was given up between the files")
+        state.stop()
+        assertEquals(1, platform.closed.get())
+    }
+
+    // issue: BM-011
+    @Test fun aRefusedLockDoesNotBreakTheCast() = withTv(FakeRenderer(), TestPlatform().apply { refuse = true }) { state, _ ->
+        state.castMedia(BytesMedia("film.mp4", ByteArray(4096)))
+        assertTrue(waitFor { state.cast != null && state.position.seconds == 42L }, "the TV is not followed: ${state.error}")
+        assertEquals(null, state.error)
+    }
+
+    @Test fun aFileTheTvRefusesGivesTheLockBack() = withTv(FakeRenderer(faultFor = mapOf("SetAVTransportURI" to 714))) { state, platform ->
+        state.castMedia(BytesMedia("film.mp4", ByteArray(4096)))
+        assertTrue(waitFor { state.error is BeamError.Format })
+        assertTrue(waitFor { platform.closed.get() == 1 }, "the lock is still held")
+    }
+
+    @Test fun aFileThatFailsWithTransportErrorGivesTheLockBack() = withTv(FakeRenderer(asyncError = true)) { state, platform ->
+        state.castMedia(BytesMedia("bad.mp4", ByteArray(4096)))
+        assertTrue(waitFor { state.error is BeamError.Format }, "expected Format error, got ${state.error}")
+        assertTrue(waitFor { state.cast == null }, "cast was not cleared")
+        assertTrue(waitFor { platform.closed.get() == 1 }, "the lock is still held")
+    }
+
+    @Test fun aFileTheTvFetchesThenStaysStoppedAtZeroGivesTheLockBack() =
+        withTv(FakeRenderer(fetchAndStop = true, trackDuration = "0:04:00")) { state, platform ->
+            state.castMedia(BytesMedia("bad.mp4", ByteArray(4096)))
+            assertTrue(waitFor { state.error is BeamError.Format }, "expected Format error, got ${state.error}")
+            assertTrue(waitFor { state.cast == null }, "cast was not cleared")
+            assertTrue(waitFor { platform.closed.get() == 1 }, "the lock is still held")
+        }
+
+    @Test fun aPhotoAtZeroDoesNotTriggerFormatError() = withTv(FakeRenderer(fetchAndStop = true)) { state, _ ->
+        state.castMedia(BytesMedia("pic.jpg", ByteArray(4096), mimeType = "image/jpeg"))
+        assertTrue(waitFor { state.cast != null }, "photo cast did not start: ${state.error}")
+        Thread.sleep(4_000)
+        assertEquals(null, state.error, "photo at zero should not trigger format error")
+        assertNotNull(state.cast, "photo cast should stay active")
+        state.stop()
     }
 
     // issue: BM-006

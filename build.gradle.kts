@@ -54,6 +54,12 @@ val androidCompileSdk = libs.versions.androidCompileSdk.get().toInt()
 val androidMinSdk = libs.versions.androidMinSdk.get().toInt()
 val androidTargetSdk = libs.versions.androidTargetSdk.get().toInt()
 
+val ksVariant: String = providers.gradleProperty("ksVariant").orNull?.trim().orEmpty()
+val isDevVariant: Boolean = ksVariant == "dev"
+if (ksVariant.isNotEmpty() && !isDevVariant && ksVariant != "prod") {
+    throw GradleException("Unsupported -PksVariant='$ksVariant' (expected 'dev' or 'prod').")
+}
+
 subprojects {
     plugins.withId("com.android.application") {
         val tv = path == ":tv:google-tv"
@@ -73,6 +79,11 @@ subprojects {
                     storePassword = signingValue("SIGNING_STORE_PASSWORD", "storePassword")
                     keyAlias = signingValue("SIGNING_KEY_ALIAS", "keyAlias")
                     keyPassword = signingValue("SIGNING_KEY_PASSWORD", "keyPassword")
+                }
+            }
+            if (isDevVariant) {
+                buildTypes.getByName("debug") {
+                    applicationIdSuffix = ".dev"
                 }
             }
             // `-Pks.beam.r8debug=true` shrinks the debug build the same way, so emulator tests (which
@@ -97,6 +108,53 @@ subprojects {
             }
             buildFeatures { compose = true }
             androidResources { localeFilters += listOf("en", "hi") }
+        }
+        // Guard: release builds must never carry the ".dev" suffix or run with -PksVariant=dev.
+        val guardProjectPath = path
+        val releaseSuffix = extensions.getByType(com.android.build.api.dsl.ApplicationExtension::class.java)
+            .buildTypes.getByName("release").applicationIdSuffix
+        val defaultSuffix = extensions.getByType(com.android.build.api.dsl.ApplicationExtension::class.java)
+            .defaultConfig.applicationIdSuffix
+        if (defaultSuffix == ".dev" || releaseSuffix == ".dev") {
+            throw GradleException(
+                "Release guard failed in $guardProjectPath: applicationIdSuffix must never be '.dev' on defaultConfig or release."
+            )
+        }
+        if (isDevVariant) {
+            gradle.taskGraph.whenReady {
+                val releaseTasks = allTasks.filter {
+                    it.project.path == guardProjectPath && it.name.contains("release", ignoreCase = true)
+                }
+                if (releaseTasks.isNotEmpty()) {
+                    throw GradleException(
+                        "Release guard failed: refusing to run release task(s) ${releaseTasks.map { it.path }} with -PksVariant=dev."
+                    )
+                }
+            }
+        }
+        extensions.configure<com.android.build.api.variant.ApplicationAndroidComponentsExtension> {
+            onVariants { variant ->
+                val expectedId = when {
+                    variant.buildType == "release" -> "com.ks.beam"
+                    variant.buildType == "debug" && isDevVariant -> "com.ks.beam.dev"
+                    else -> "com.ks.beam"
+                }
+                val variantName = variant.name
+                val actualId = variant.applicationId
+                tasks.register("verify${variantName.replaceFirstChar { it.uppercase() }}ApplicationId") {
+                    inputs.property("actualId", actualId)
+                    inputs.property("expectedId", expectedId)
+                    doLast {
+                        val resolved = actualId.get()
+                        if (resolved != expectedId) {
+                            throw GradleException(
+                                "ApplicationId guard failed for $guardProjectPath ($variantName): expected '$expectedId', got '$resolved'."
+                            )
+                        }
+                        println("Verified $guardProjectPath ($variantName) applicationId = $resolved")
+                    }
+                }
+            }
         }
         dependencies.add("implementation", project(":shared"))
     }

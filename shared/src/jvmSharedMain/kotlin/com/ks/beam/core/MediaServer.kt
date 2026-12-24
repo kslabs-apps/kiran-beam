@@ -31,6 +31,9 @@ class MediaServer(
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "ks-beam-http").apply { isDaemon = true } }
     @Volatile private var closed = false
 
+    /** True once a renderer has asked for a published file: nothing on the way here blocks it. */
+    @Volatile var asked = false; private set
+
     val port: Int get() = server.localPort
 
     init {
@@ -71,6 +74,7 @@ class MediaServer(
         val segments = request.path.split('/')
         val media = if (segments.size >= 3 && segments[1] == "m") files[segments[2]] else null
         if (media == null) return respond(out, 404, "Not Found")
+        asked = true
 
         val total = media.length
         val range = headers["range"]?.let { parseRange(it, total) }

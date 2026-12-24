@@ -8,6 +8,7 @@ import androidx.compose.ui.input.key.type
 import com.ks.beam.desktop.DesktopOptions
 import com.ks.beam.desktop.OpenedFiles
 import com.ks.beam.desktop.runDesktopApp
+import com.ks.beam.ui.NetworkHelp
 import java.io.File
 import java.util.Locale
 import kotlin.system.exitProcess
@@ -27,7 +28,7 @@ fun main(args: Array<String>) {
         DesktopOptions(
             systemLanguages = listOf(Locale.getDefault().toLanguageTag()),
             keepAwake = { keepAwake() },
-            explainFirewall = true,
+            networkHelp = NetworkHelp.WindowsFirewall,
             onWindow = ::useDarkTitleBar,
             extraKeys = { event, state ->
                 if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.O) {
