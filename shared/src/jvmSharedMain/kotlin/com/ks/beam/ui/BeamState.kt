@@ -89,8 +89,8 @@ class BeamState(
         }
 
     private val session = object : CastSession {
-        override val rendererName get() = cast?.renderer?.name.orEmpty()
-        override val title get() = cast?.media?.name.orEmpty()
+        override val rendererName get() = (incoming?.first ?: cast?.renderer)?.name.orEmpty()
+        override val title get() = (incoming?.second ?: cast?.media)?.name.orEmpty()
         override val playing get() = this@BeamState.playing
         override val position get() = this@BeamState.position
         override val labels get() = this@BeamState.labels
@@ -166,6 +166,22 @@ class BeamState(
     /** The cast stopped last on each TV, by the TV's id; the TV may not have been told yet. */
     private val stopping = mutableMapOf<String, Stopping>()
 
+    /** What the cast that is starting shows, until the TV has taken it. */
+    private var incoming: Pair<Renderer, MediaSource>? = null
+
+    /**
+     * Takes the platform's cast lock, if it is not held. Without one the cast still runs: Android
+     * refuses a foreground service to an app that is not on screen.
+     */
+    private fun takeLock() {
+        if (lock == null) lock = runCatching { platform.castLock(session) }.getOrNull()
+    }
+
+    private fun releaseLock() {
+        lock?.close()
+        lock = null
+    }
+
     /** The cast that is starting: the TV may already play it although [cast] is not set yet. */
     private var opening: Cast? = null
 
@@ -206,6 +222,12 @@ class BeamState(
         val previous = stopping[renderer.id]
         previous?.cast?.followed = true
         val mine = turn
+        // Taken now, while the app is on screen, and kept when a file replaces another: later the
+        // phone may be locked, and Android would refuse it (BM-011).
+        incoming = renderer to media
+        active()
+        takeLock()
+        lock?.changed()
         scope.launch {
             if (mine != turn) return@launch
             error = null
@@ -226,13 +248,15 @@ class BeamState(
                 }
                 if (mine != turn) return@launch // stopped or replaced meanwhile, which closed it
                 opening = null
+                incoming = null
                 cast = c
                 platform.settings.remember(renderer)
                 playing = true
                 position = Position(0, 0)
                 volume = null
                 active()
-                lock = platform.castLock(session)
+                takeLock()
+                lock?.changed()
                 startPolling(c)
                 if (c.hasVolume) {
                     volume = runCatching { withContext(Dispatchers.IO) { c.volume() } }.getOrNull()
@@ -243,7 +267,7 @@ class BeamState(
             } catch (e: Exception) {
                 if (mine == turn) error = BeamError.NoResponse
             } finally {
-                if (mine == turn) { opening = null; starting = false }
+                if (mine == turn) { opening = null; incoming = null; starting = false; if (cast == null) releaseLock() }
             }
         }
     }
@@ -296,8 +320,8 @@ class BeamState(
     private fun stopCast(next: Renderer? = null): Stopping? {
         poll?.cancel()
         poll = null
-        lock?.close()
-        lock = null
+        incoming = null
+        if (next == null) releaseLock() // a file that follows keeps it
         turn++
         starting = false
         tvCannotRead = false

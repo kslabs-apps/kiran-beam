@@ -254,7 +254,9 @@ class CastService : Service() {
                 override fun close() {
                     if (session !== cast) return
                     session = null
-                    app.stopService(Intent(app, CastService::class.java))
+                    // A service that has not shown its notification yet must do so before it stops, or
+                    // Android ends the app: onStartCommand shows it and then stops by itself.
+                    if (running?.foreground == true) app.stopService(Intent(app, CastService::class.java))
                 }
             }
         }

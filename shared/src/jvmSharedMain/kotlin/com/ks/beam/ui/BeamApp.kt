@@ -134,7 +134,7 @@ fun BeamApp(
         platform.ProvideLanguage(state.language) {
             // The OS's media controls (Android notification) show these, in the chosen language.
             val labels = CastLabels(
-                castingTo = stringResource(Res.string.cast_to, state.cast?.renderer?.name.orEmpty()),
+                castingTo = stringResource(Res.string.cast_to, (state.cast?.renderer ?: state.selected)?.name.orEmpty()),
                 play = stringResource(Res.string.cast_play),
                 pause = stringResource(Res.string.common_pause),
                 back = stringResource(Res.string.cast_seek_back),
