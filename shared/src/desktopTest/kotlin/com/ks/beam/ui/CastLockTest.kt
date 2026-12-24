@@ -137,6 +137,30 @@ class CastLockTest {
         assertTrue(waitFor { platform.closed.get() == 1 }, "the lock is still held")
     }
 
+    @Test fun aFileThatFailsWithTransportErrorGivesTheLockBack() = withTv(FakeRenderer(asyncError = true)) { state, platform ->
+        state.castMedia(BytesMedia("bad.mp4", ByteArray(4096)))
+        assertTrue(waitFor { state.error is BeamError.Format }, "expected Format error, got ${state.error}")
+        assertTrue(waitFor { state.cast == null }, "cast was not cleared")
+        assertTrue(waitFor { platform.closed.get() == 1 }, "the lock is still held")
+    }
+
+    @Test fun aFileTheTvFetchesThenStaysStoppedAtZeroGivesTheLockBack() =
+        withTv(FakeRenderer(fetchAndStop = true, trackDuration = "0:04:00")) { state, platform ->
+            state.castMedia(BytesMedia("bad.mp4", ByteArray(4096)))
+            assertTrue(waitFor { state.error is BeamError.Format }, "expected Format error, got ${state.error}")
+            assertTrue(waitFor { state.cast == null }, "cast was not cleared")
+            assertTrue(waitFor { platform.closed.get() == 1 }, "the lock is still held")
+        }
+
+    @Test fun aPhotoAtZeroDoesNotTriggerFormatError() = withTv(FakeRenderer(fetchAndStop = true)) { state, _ ->
+        state.castMedia(BytesMedia("pic.jpg", ByteArray(4096), mimeType = "image/jpeg"))
+        assertTrue(waitFor { state.cast != null }, "photo cast did not start: ${state.error}")
+        Thread.sleep(4_000)
+        assertEquals(null, state.error, "photo at zero should not trigger format error")
+        assertNotNull(state.cast, "photo cast should stay active")
+        state.stop()
+    }
+
     // issue: BM-006
     @Test fun aFileThatCannotBeOpenedIsReported() = runBlocking {
         val state = BeamState(TestPlatform(), CoroutineScope(Dispatchers.Default))

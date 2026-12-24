@@ -33,6 +33,8 @@ interface PlaybackTarget {
     val positionMs: Long
     val durationMs: Long
     val state: TransportState
+    /** True when the player failed to play the loaded media (reported as `ERROR_OCCURRED`). */
+    val failed: Boolean get() = false
     /** 0 to 100. */
     var volume: Int
     var muted: Boolean
@@ -146,7 +148,9 @@ class RendererServer(
             )
         }
         "GetTransportInfo" -> listOf(
-            "CurrentTransportState" to target.state.name, "CurrentTransportStatus" to "OK", "CurrentSpeed" to "1",
+            "CurrentTransportState" to target.state.name,
+            "CurrentTransportStatus" to if (target.failed) "ERROR_OCCURRED" else "OK",
+            "CurrentSpeed" to "1",
         )
         "GetMediaInfo" -> listOf(
             "NrTracks" to if (currentUri.isEmpty()) "0" else "1",

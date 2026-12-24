@@ -103,6 +103,7 @@ class Cast(
     fun pause() = transport.pause()
     fun seek(seconds: Long) = transport.seek(seconds)
     fun position(): Position = transport.position()
+    fun transportInfo(): TransportInfo = transport.transportInfo()
     fun state(): String = transport.state()
 
     /** Stops the renderer (best effort) and the file server. */

@@ -5,6 +5,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.URL
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -19,6 +20,11 @@ class FakeRenderer(
     private val descriptionDelayMs: Long = 0,
     /** Reports "stopped" but pauses again 150 ms later, once per file, as Whale OS projectors do at times. */
     private val pausesOnStop: Boolean = false,
+    /** On Play, fails asynchronously with STOPPED + CurrentTransportStatus=ERROR_OCCURRED at 0:00:00. */
+    private val asyncError: Boolean = false,
+    /** On Play, fetches CurrentURI over HTTP (setting MediaServer.asked), then stays STOPPED at 0:00:00 with status OK. */
+    private val fetchAndStop: Boolean = false,
+    private val trackDuration: String = "0:01:40",
 ) : AutoCloseable {
     val actions = CopyOnWriteArrayList<Pair<String, String>>() // action to request body
     private val http = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
@@ -34,15 +40,37 @@ class FakeRenderer(
         http.createContext("/ctl/avt") { ex ->
             val soapAction = ex.requestHeaders.getFirst("SOAPACTION").orEmpty().trim('"')
             val action = soapAction.substringAfter('#')
-            actions += action to ex.requestBody.readBytes().decodeToString()
+            val requestBody = ex.requestBody.readBytes().decodeToString()
+            actions += action to requestBody
             Thread.sleep(actionDelayMs)
             val code = faultFor[action]
             if (code == null) when (action) {
-                "Play" -> { lastState = "PLAYING"; slipsBackAt = 0 }
+                "SetAVTransportURI" -> {
+                    Regex("<CurrentURI>(.*?)</CurrentURI>").find(requestBody)?.let { currentUri = it.groupValues[1] }
+                }
+                "Play" -> {
+                    if (asyncError) {
+                        lastState = "STOPPED"
+                        transportStatus = "ERROR_OCCURRED"
+                        relTime = "0:00:00"
+                        slipsBackAt = 0
+                    } else if (fetchAndStop) {
+                        currentUri?.let { uri -> runCatching { URL(uri).openStream().use { it.readBytes() } } }
+                        transportStatus = "OK"
+                        lastState = "STOPPED"
+                        relTime = "0:00:00"
+                        slipsBackAt = 0
+                    } else {
+                        lastState = "PLAYING"
+                        transportStatus = "OK"
+                        slipsBackAt = 0
+                    }
+                }
                 "Pause" -> lastState = "PAUSED_PLAYBACK"
                 "Stop" -> {
                     slipsBackAt = if (pausesOnStop && lastState == "PLAYING") System.currentTimeMillis() + 150 else 0
                     lastState = "STOPPED"
+                    transportStatus = "OK"
                 }
             }
             val (status, body) = if (code != null) {
@@ -73,6 +101,8 @@ class FakeRenderer(
     }
 
     @Volatile private var lastState = "PLAYING"
+    @Volatile var transportStatus = "OK"
+    @Volatile private var currentUri: String? = null
 
     /** Where in the 0:01:40 file the TV is. */
     @Volatile var relTime = "0:00:42"
@@ -94,8 +124,8 @@ class FakeRenderer(
     @Volatile var volume = 30
 
     private fun responseArgs(action: String) = when (action) {
-        "GetPositionInfo" -> "<Track>1</Track><TrackDuration>0:01:40</TrackDuration><RelTime>${reportedTime()}</RelTime>"
-        "GetTransportInfo" -> "<CurrentTransportState>$transportState</CurrentTransportState><CurrentTransportStatus>OK</CurrentTransportStatus>"
+        "GetPositionInfo" -> "<Track>1</Track><TrackDuration>$trackDuration</TrackDuration><RelTime>${reportedTime()}</RelTime>"
+        "GetTransportInfo" -> "<CurrentTransportState>$transportState</CurrentTransportState><CurrentTransportStatus>$transportStatus</CurrentTransportStatus>"
         else -> ""
     }
 

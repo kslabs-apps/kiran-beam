@@ -41,6 +41,8 @@ class BeamState(
     private val searchRepeats: Int = 20,
     /** How long a TV may take to ask for the file before the interface explains what may block it. */
     private val explainAfterMs: Long = 5_000L,
+    /** Consecutive stopped-at-zero polls after the TV fetched a non-image file before treating it as unplayable. */
+    private val refuseAfterStoppedPolls: Int = 3,
 ) {
     var renderers by mutableStateOf(emptyList<Renderer>()); private set
     var searching by mutableStateOf(false); private set
@@ -354,15 +356,39 @@ class BeamState(
         poll = scope.launch {
             var failures = 0
             var last = -1L // the position in the answer before
+            var everPlayed = false
+            var stoppedBeforePlay = 0
             val since = now()
             while (isActive && cast === c) {
-                val result = runCatching { withContext(Dispatchers.IO) { c.position() to c.state() } }
-                result.onSuccess { (p, state) ->
+                val result = runCatching { withContext(Dispatchers.IO) { c.position() to c.transportInfo() } }
+                if (cast !== c) return@launch
+                var refused = false
+                result.onSuccess { (p, info) ->
+                    val state = info.state
+                    if (info.status.equals("ERROR_OCCURRED", ignoreCase = true)) {
+                        error = BeamError.Format(714)
+                        stopCast()
+                        refused = true
+                        return@onSuccess
+                    }
                     failures = 0
                     position = p
                     // Some Google TVs (Lumio) report STOPPED for a song they play: the position still moves.
                     val moving = last >= 0 && p.seconds > last
                     last = p.seconds
+                    if (state == "PLAYING" || moving || p.seconds > 0) everPlayed = true
+                    if (!everPlayed && c.fetched && !c.media.mimeType.startsWith("image/") &&
+                        (state == "STOPPED" || state == "NO_MEDIA_PRESENT") && p.seconds == 0L && !moving
+                    ) {
+                        if (++stoppedBeforePlay >= refuseAfterStoppedPolls) {
+                            error = BeamError.Format(714)
+                            stopCast()
+                            refused = true
+                            return@onSuccess
+                        }
+                    } else if (state == "TRANSITIONING" || state == "PLAYING" || moving || p.seconds > 0) {
+                        stoppedBeforePlay = 0
+                    }
                     // A finished file: some TVs stop, others (Whale OS) report a pause at the end.
                     if (state == "PLAYING" || state == "TRANSITIONING" || moving) active()
                     else ended = state != "PAUSED_PLAYBACK" || (p.durationSeconds > 0 && p.seconds >= p.durationSeconds - 1)
@@ -377,6 +403,7 @@ class BeamState(
                     if (++failures >= 5) error = BeamError.NoResponse
                     lock?.changed()
                 }
+                if (refused) return@launch
                 tvCannotRead = !c.fetched && now() - since >= explainAfterMs
                 delay(1000)
             }

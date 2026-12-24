@@ -11,6 +11,8 @@ class UpnpException(val code: Int, message: String) : IOException("UPnP error $c
 
 data class Position(val seconds: Long, val durationSeconds: Long)
 
+data class TransportInfo(val state: String, val status: String)
+
 /** Controls one renderer's AVTransport service (specs/casting.md, section 3). */
 class AvTransport(private val renderer: Renderer, private val timeoutMs: Int = 5000) {
 
@@ -27,8 +29,14 @@ class AvTransport(private val renderer: Renderer, private val timeoutMs: Int = 5
         return Position(parseTime(r["RelTime"]), parseTime(r["TrackDuration"]))
     }
 
+    /** `PLAYING`, `PAUSED_PLAYBACK`, `STOPPED`, `TRANSITIONING` or `NO_MEDIA_PRESENT`, plus `CurrentTransportStatus`. */
+    fun transportInfo(): TransportInfo {
+        val r = call("GetTransportInfo")
+        return TransportInfo(r["CurrentTransportState"].orEmpty(), r["CurrentTransportStatus"].orEmpty())
+    }
+
     /** `PLAYING`, `PAUSED_PLAYBACK`, `STOPPED`, `TRANSITIONING` or `NO_MEDIA_PRESENT`. */
-    fun state(): String = call("GetTransportInfo")["CurrentTransportState"].orEmpty()
+    fun state(): String = transportInfo().state
 
     /** Sends one action; returns the response's out-arguments by name. */
     fun call(action: String, vararg args: Pair<String, String>): Map<String, String> =

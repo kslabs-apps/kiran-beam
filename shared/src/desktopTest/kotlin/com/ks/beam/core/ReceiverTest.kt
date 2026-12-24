@@ -26,8 +26,10 @@ class RecordingTarget : PlaybackTarget {
     override var state = TransportState.NO_MEDIA_PRESENT
     override var volume = 50
     override var muted = false
+    override var failed = false
 
     override fun load(url: String, title: String, mimeType: String?) {
+        failed = false
         loaded = Triple(url, title, mimeType)
         fetched = URL(url).openStream().use { it.readBytes() }
         durationMs = 95_000
@@ -36,7 +38,7 @@ class RecordingTarget : PlaybackTarget {
     }
     override fun play() { state = TransportState.PLAYING; positionMs = 12_000; calls += "play" }
     override fun pause() { state = TransportState.PAUSED_PLAYBACK; calls += "pause" }
-    override fun stop() { state = TransportState.STOPPED; positionMs = 0; calls += "stop" }
+    override fun stop() { failed = false; state = TransportState.STOPPED; positionMs = 0; calls += "stop" }
     override fun seek(positionMs: Long) { this.positionMs = positionMs; calls += "seek:$positionMs" }
 }
 
@@ -127,5 +129,28 @@ class ReceiverTest {
         assertEquals("Song <1>" to "audio/mpeg", Metadata.titleAndMime(didl))
         assertEquals(null to null, Metadata.titleAndMime("NOT_IMPLEMENTED"))
         assertEquals(null to null, Metadata.titleAndMime("<broken"))
+    }
+
+    @Test fun transportStatusReportsErrorOccurredWhenTargetFails() {
+        val target = RecordingTarget()
+        RendererServer("TV", "uuid:t", target, loopback).use { server ->
+            val renderer = assertNotNull(DeviceDescription.fetch(server.location))
+            val avt = AvTransport(renderer)
+            assertEquals("OK", avt.call("GetTransportInfo")["CurrentTransportStatus"])
+
+            target.failed = true
+            assertEquals("ERROR_OCCURRED", avt.call("GetTransportInfo")["CurrentTransportStatus"])
+
+            MediaServer(loopback).use { media ->
+                val url = media.publish(BytesMedia("ok.mp4", ByteArray(64)))
+                avt.setUri(url, Didl.item("ok.mp4", url, "video/mp4", 64))
+                assertEquals("OK", avt.call("GetTransportInfo")["CurrentTransportStatus"])
+            }
+
+            target.failed = true
+            assertEquals("ERROR_OCCURRED", avt.call("GetTransportInfo")["CurrentTransportStatus"])
+            avt.stop()
+            assertEquals("OK", avt.call("GetTransportInfo")["CurrentTransportStatus"])
+        }
     }
 }
