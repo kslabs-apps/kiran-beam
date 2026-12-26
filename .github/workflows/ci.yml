@@ -94,3 +94,22 @@ jobs:
           path: desktop/windows/build/compose/binaries/**/*.msi
           if-no-files-found: error
           retention-days: 14
+
+  # Runs last and always (a skipped ci-pass would count as passed at GitHub) and succeeds only when
+  # every other job succeeded: the one check that main can require.
+  ci-pass:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: always()
+    needs: [android, windows]
+    steps:
+      - name: Every other job succeeded
+        env:
+          ANDROID: ${{ needs.android.result }}
+          WINDOWS: ${{ needs.windows.result }}
+        run: |
+          # ci-pass script: begin
+          echo "android: $ANDROID, windows: $WINDOWS"
+          [ "$ANDROID" = success ] && [ "$WINDOWS" = success ] ||
+            { echo "::error::a job of this run did not succeed"; exit 1; }
+          # ci-pass script: end
