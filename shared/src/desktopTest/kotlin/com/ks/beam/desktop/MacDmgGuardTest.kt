@@ -34,7 +34,11 @@ class MacDmgGuardTest {
                 writeText("#!/bin/sh\necho called > \"${hdiutilMarker.path}\"\nexit 0\n")
                 setExecutable(true)
             }
-            assertTrue(hdiutil.canExecute())
+            val ditto = File(bin, "ditto").apply {
+                writeText("#!/bin/sh\ncp -R \"\$1\" \"\$2\"\n")
+                setExecutable(true)
+            }
+            assertTrue(hdiutil.canExecute() && ditto.canExecute())
 
             for (badRef in listOf("/opt/homebrew/opt/freetype/lib/libfreetype.6.dylib", "/usr/local/lib/libpng16.16.dylib")) {
                 hdiutilMarker.delete()
