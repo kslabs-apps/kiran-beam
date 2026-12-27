@@ -75,10 +75,12 @@ val appNativeResources by tasks.registering(Sync::class) {
 val versionName = (rootProject.extra["appVersionName"] as String).substringBefore('-')
 val installerVersion = versionName.takeIf { (it.substringBefore('.').toIntOrNull() ?: 0) >= 1 } ?: "1.0.0"
 
-// A DEV app (-PksVariant=dev) has its own name and settings and is only a folder (createDistributable), never
-// installed: shared/build.gradle.kts refuses every release task with that switch.
+// A DEV app (-PksVariant=dev) has its own name, Start menu group, UpgradeCode, instance key, and settings
+// so its MSI installs strictly beside the released app; shared/build.gradle.kts still refuses every release task.
 val devVariant = providers.gradleProperty("ksVariant").orNull?.trim() == "dev"
 val windowsAppName = if (devVariant) "Kiran Beam DEV" else "Kiran Beam"
+val windowsMenuGroup = if (devVariant) "KS-Suite DEV" else "KS-Suite"
+val windowsUpgradeUuid = if (devVariant) "2f4a7c91-6e3b-4d8a-9c52-7b1e3f8a4d60" else "98224424-ed1e-4649-bd85-390c159d53c9"
 
 compose.desktop {
     application {
@@ -107,15 +109,15 @@ compose.desktop {
                 // KS Beam's own icon for the .exe, the installer, the Start menu and the taskbar.
                 iconFile.set(project.file("icon.ico"))
                 menu = true
-                menuGroup = "KS-Suite"
+                menuGroup = windowsMenuGroup
                 // No admin prompt (the owner's choice: no firewall rule at install; the app explains
                 // Windows' own prompt). No file associations: they would make KS Beam the default
                 // app for videos and photos; drag a file onto the window instead.
                 perUserInstall = true
                 shortcut = true
                 dirChooser = true
-                // Fixed for the life of the app, so new versions upgrade the installed one.
-                upgradeUuid = "98224424-ed1e-4649-bd85-390c159d53c9"
+                // Fixed for the life of each variant, so new versions upgrade in place and DEV never touches prod.
+                upgradeUuid = windowsUpgradeUuid
             }
         }
         // ProGuard removes the unused parts of Compose, Kotlin and the other libraries (shrink only).

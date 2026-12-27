@@ -50,7 +50,7 @@
         "variant": "prod"
       },
       {
-        "run": ["./gradlew.bat", "--no-daemon", ":desktop:windows:createDistributable", "-PversionName={version}", "-PksVariant=dev"],
+        "run": ["./gradlew.bat", "--no-daemon", ":desktop:windows:packageMsi", "-PversionName={version}", "-PksVariant=dev"],
         "platform": "windows",
         "variant": "dev"
       }
@@ -63,7 +63,8 @@
       { "run": ["sh", "scripts/mac/make-dmg.sh", "{bundle}", "{file}"] }
     ],
     "windows.package": [
-      { "run": ["sh", "-c", "cp desktop/windows/build/compose/binaries/main-release/msi/*.msi \"$1\"", "_", "{file}"], "variant": "prod" }
+      { "run": ["sh", "-c", "cp desktop/windows/build/compose/binaries/main-release/msi/*.msi \"$1\"", "_", "{file}"], "variant": "prod" },
+      { "run": ["sh", "-c", "cp desktop/windows/build/compose/binaries/main/msi/*.msi \"$1\"", "_", "{file}"], "variant": "dev" }
     ]
   }
 }
