@@ -69,6 +69,17 @@ class LiveView private constructor(private val onStart: () -> Unit) : LiveShow, 
     /** Ends the live screen, if there is one, and tells its sender. */
     fun stop() = quick.stop()
 
+    /** Ends the live screen and waits briefly until MediaCodec is released, before ExoPlayer opens one. */
+    fun stopAndRelease(timeoutMs: Long = 1000L) {
+        quick.stop()
+        main.removeCallbacks(notSeen)
+        if (Looper.myLooper() == Looper.getMainLooper()) now = null else main.post { now = null }
+        val done = CountDownLatch(1)
+        if (work.post { release(); format = null; done.countDown() }) {
+            done.await(timeoutMs, TimeUnit.MILLISECONDS)
+        }
+    }
+
     override fun close() {
         quick.close()
         work.post { release(); thread.quitSafely() }
@@ -138,8 +149,9 @@ class LiveView private constructor(private val onStart: () -> Unit) : LiveShow, 
             seen = false
             // The surface is gone when this returns, so the decoder must have let go of it.
             val done = CountDownLatch(1)
-            work.post { display = null; release(); done.countDown() }
-            done.await(1, TimeUnit.SECONDS)
+            if (work.post { display = null; release(); done.countDown() }) {
+                done.await(1, TimeUnit.SECONDS)
+            }
         }
     }
 

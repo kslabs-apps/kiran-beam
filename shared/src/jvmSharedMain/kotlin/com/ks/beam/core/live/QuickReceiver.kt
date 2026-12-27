@@ -144,24 +144,30 @@ class QuickReceiver(
         val name = String(start, 1 + LiveWire.SESSION_BYTES, start.size - 1 - LiveWire.SESSION_BYTES).filterNot(Char::isISOControl)
 
         val line = Line(socket, LiveSeal(keys.toSender))
+        var refusal: Int? = null
         val session = synchronized(lock) {
             val running = current
-            val refusal = when {
+            refusal = when {
                 closed || stoppedHere?.contentEquals(id) == true -> LiveWire.STOP
                 running != null && !running.id.contentEquals(id) -> LiveWire.BUSY
                 else -> null
             }
             if (refusal != null) {
-                socket.getOutputStream().write(line.seal.seal(refusal))
-                return
+                null
+            } else {
+                val s = running ?: Session(id).also { current = it }
+                // The same sender again: its old connection may not have noticed yet that it is dead.
+                s.line?.socket.closeQuietly()
+                s.line = line
+                say(line, LiveWire.READY)
+                if (running == null) show.started(name) else show.back()
+                s
             }
-            val s = running ?: Session(id).also { current = it }
-            // The same sender again: its old connection may not have noticed yet that it is dead.
-            s.line?.socket.closeQuietly()
-            s.line = line
-            say(line, LiveWire.READY)
-            if (running == null) show.started(name) else show.back()
-            s
+        }
+        val refuse = refusal
+        if (session == null) {
+            if (refuse != null) runCatching { socket.getOutputStream().write(line.seal.seal(refuse)) }
+            return
         }
         try {
             receive(input, open, session, line)

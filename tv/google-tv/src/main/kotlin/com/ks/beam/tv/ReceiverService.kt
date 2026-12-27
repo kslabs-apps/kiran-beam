@@ -36,7 +36,7 @@ class ReceiverService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val t = ExoTarget(this, onLoad = { live?.stop() }) { now ->
+        val t = ExoTarget(this, onLoad = { live?.stopAndRelease() }) { now ->
             showing = now
             if (now != null && !visible) bringToFront()
         }

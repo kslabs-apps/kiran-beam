@@ -135,16 +135,20 @@ internal class PhoneCapture(private val context: Context, private val projection
     private val turns = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(id: Int) {}
         override fun onDisplayRemoved(id: Int) {}
-        override fun onDisplayChanged(id: Int) { if (id == Display.DEFAULT_DISPLAY) metrics().let { show(it.widthPixels, it.heightPixels) } }
+        override fun onDisplayChanged(id: Int) { if (id == Display.DEFAULT_DISPLAY) metrics()?.let { show(it.widthPixels, it.heightPixels) } }
     }
 
     fun start() {
         projection.registerCallback(ends, handler)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) displays.registerDisplayListener(turns, handler)
-        handler.post { metrics().let { show(it.widthPixels, it.heightPixels) } }
+        handler.post { metrics()?.let { show(it.widthPixels, it.heightPixels) } }
     }
 
-    private fun metrics() = DisplayMetrics().also { @Suppress("DEPRECATION") displays.getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(it) }
+    private fun metrics(): DisplayMetrics? {
+        @Suppress("DEPRECATION")
+        val d = displays.getDisplay(Display.DEFAULT_DISPLAY) ?: return null
+        return DisplayMetrics().also { @Suppress("DEPRECATION") d.getRealMetrics(it) }
+    }
 
     private fun show(width: Int, height: Int) {
         if (over || width <= 0 || height <= 0) return
@@ -236,7 +240,7 @@ internal class PhoneCapture(private val context: Context, private val projection
     private fun end(why: LiveEnd) {
         if (over) return
         over = true
-        displays.unregisterDisplayListener(turns)
+        runCatching { displays.unregisterDisplayListener(turns) }
         runCatching { projection.unregisterCallback(ends) }
         runCatching { virtual?.release() }
         release(codec, surface)
@@ -335,7 +339,12 @@ class LiveService : Service() {
             val w = Wanted(code, data, CompletableDeferred())
             wanted = w
             app.startForegroundService(Intent(app, LiveService::class.java))
-            return w.taken.await()
+            return try {
+                w.taken.await()
+            } catch (e: Throwable) {
+                stop(app)
+                throw e
+            }
         }
 
         fun stop(app: Context) { app.stopService(Intent(app, LiveService::class.java)) }

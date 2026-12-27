@@ -288,6 +288,7 @@ class LiveState(
             }
             if (mine != turn) return@launch // stopped before anything began
             cast = c
+            if (what is LiveWhat.Part) area?.let { c.move(it) }
             onStarted(renderer)
             c.start()
         }

@@ -2,6 +2,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <VideoToolbox/VideoToolbox.h>
 #import <os/lock.h>
+#import <stdatomic.h>
 
 static const int kBitsPerSecond = 8000000;
 static const int kFramesPerSecond = 60;
@@ -19,10 +20,16 @@ CGSize KsFit(CGSize points, double scale) {
     return CGSizeMake(even(w * f), even(h * f));
 }
 
+static BOOL KsValidArea(CGRect a) {
+    return isfinite(a.origin.x) && isfinite(a.origin.y) && isfinite(a.size.width) && isfinite(a.size.height) &&
+        a.size.width > 0 && a.size.height > 0;
+}
+
 CGRect KsClamp(CGRect a, CGSize display, double scale) {
-    CGRect all = CGRectMake(0, 0, display.width, display.height);
-    if (!isfinite(a.origin.x) || !isfinite(a.origin.y) || !(a.size.width > 0) || !(a.size.height > 0) ||
-        !isfinite(a.size.width) || !isfinite(a.size.height)) return all;
+    if (!KsValidArea(a) || !(display.width > 0) || !(display.height > 0) ||
+        !isfinite(display.width) || !isfinite(display.height) || !(scale > 0) || !isfinite(scale)) {
+        return CGRectNull;
+    }
     double least = kMinSide / scale;
     double w = MIN(display.width, MAX(least, round(a.size.width * scale) / scale));
     double h = MIN(display.height, MAX(least, round(a.size.height * scale) / scale));
@@ -71,6 +78,7 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
     KsEndCallback _end;
     dispatch_queue_t _queue;
     BOOL _over;
+    _Atomic BOOL _stopping;
 
     // Capture
     SCStream *_stream;
@@ -83,6 +91,7 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
 
     // Encoder
     VTCompressionSessionRef _encoder;
+    uint64_t _encoderGen;
     size_t _width, _height;
     CVPixelBufferRef _last;
     int64_t _lastPts;
@@ -128,11 +137,13 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
 }
 
 - (void)finish:(KsEnd)reason {
+    atomic_store(&_stopping, YES);
     dispatch_async(_queue, ^{ [self over:reason]; });
 }
 
 /// Ends once: no picture after this, the added screen gone, then the reason.
 - (void)over:(KsEnd)reason {
+    atomic_store(&_stopping, YES);
     if (_over) return;
     _over = YES;
     if (_watch) dispatch_source_cancel(_watch);
@@ -216,8 +227,16 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
     b = CGDisplayBounds(_target);
     if (CGRectIsEmpty(b)) return NO;
     double scale = displayScale(_target);
-    *source = _what == KsWhatPart ? KsClamp(_area, b.size, scale) : CGRectNull;
-    *size = KsFit(_what == KsWhatPart ? source->size : b.size, scale);
+    if (_what == KsWhatPart) {
+        if (!KsValidArea(_area)) return NO;
+        CGRect clamped = KsClamp(_area, b.size, scale);
+        if (CGRectIsNull(clamped) || CGRectIsEmpty(clamped)) return NO;
+        *source = clamped;
+        *size = KsFit(clamped.size, scale);
+    } else {
+        *source = CGRectNull;
+        *size = KsFit(b.size, scale);
+    }
     return YES;
 }
 
@@ -237,8 +256,28 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
     return c;
 }
 
+/// Ensures a newly created virtual display is not mirrored to the primary display before capture starts.
+- (BOOL)ensureUnmirrored {
+    if (_what != KsWhatSecondScreen) return YES;
+    if (!CGDisplayIsInMirrorSet(_target)) {
+        _apart = YES;
+        return YES;
+    }
+    CGDisplayConfigRef change;
+    if (CGBeginDisplayConfiguration(&change) != kCGErrorSuccess) return NO;
+    CGError cfgErr = CGConfigureDisplayMirrorOfDisplay(change, _target, kCGNullDirectDisplay);
+    CGError doneErr = cfgErr == kCGErrorSuccess ? CGCompleteDisplayConfiguration(change, kCGConfigureForSession) : cfgErr;
+    if (doneErr == kCGErrorSuccess && !CGDisplayIsInMirrorSet(_target)) {
+        _apart = YES;
+        return YES;
+    }
+    if (cfgErr != kCGErrorSuccess) CGCancelDisplayConfiguration(change);
+    return NO;
+}
+
 - (void)capture:(SCContentFilter *)filter {
     if (![self measure:&_source size:&_size]) return [self over:_what == KsWhatWindow ? KsEndWindowClosed : KsEndFailed];
+    if (_what == KsWhatSecondScreen) [self ensureUnmirrored];
     _stream = [[SCStream alloc] initWithFilter:filter configuration:[self configuration] delegate:self];
     NSError *error = nil;
     if (![_stream addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:_queue error:&error]) return [self failed:error];
@@ -264,18 +303,20 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
         _size = size;
         _updating = YES; // one change at a time; the newest place is read again after it
         [_stream updateConfiguration:[self configuration] completionHandler:^(NSError *e) {
-            dispatch_async(self->_queue, ^{ self->_updating = NO; if (!e) [self follow]; });
+            dispatch_async(self->_queue, ^{
+                self->_updating = NO;
+                if (e) {
+                    // Reset so the next tick retries instead of sticking on the old rectangle.
+                    self->_source = CGRectNull;
+                    self->_size = CGSizeZero;
+                } else {
+                    [self follow];
+                }
+            });
         }];
     }
-    // macOS may show a new screen as a copy of the first one; set it beside it, once.
-    if (_what == KsWhatSecondScreen && !_apart && CGDisplayIsInMirrorSet(_target)) {
-        _apart = YES;
-        CGDisplayConfigRef change;
-        if (CGBeginDisplayConfiguration(&change) == kCGErrorSuccess) {
-            CGConfigureDisplayMirrorOfDisplay(change, _target, kCGNullDirectDisplay);
-            CGCompleteDisplayConfiguration(change, kCGConfigureForSession);
-        }
-    }
+    // macOS may show a new screen as a copy of the first one; keep retrying until unmirrored.
+    if (_what == KsWhatSecondScreen && !_apart) [self ensureUnmirrored];
     // Kiran Beam had no window when the capture began, and has one now: leave it out too.
     if ((_what == KsWhatWhole || _what == KsWhatPart) && !_leftOut && ownWindowShown()) {
         _leftOut = YES;
@@ -315,7 +356,9 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
 }
 
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type {
-    if (_over || type != SCStreamOutputTypeScreen) return;
+    if (_over || atomic_load(&_stopping) || type != SCStreamOutputTypeScreen) return;
+    // Never stream the main display while the virtual display is still mirrored.
+    if (_what == KsWhatSecondScreen && (!_apart || CGDisplayIsInMirrorSet(_target))) return;
     NSArray *info = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
     // Only a changed picture is "complete"; a still screen sends "idle" and we send nothing.
     if ([info.firstObject[SCStreamFrameInfoStatus] integerValue] != SCFrameStatusComplete) return;
@@ -351,6 +394,9 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
 }
 
 - (void)closeEncoder {
+    _encoderGen++;
+    _inEncoder = 0;
+    _keyInEncoder = NO;
     if (!_encoder) return;
     VTCompressionSessionCompleteFrames(_encoder, kCMTimeInvalid);
     VTCompressionSessionInvalidate(_encoder);
@@ -360,6 +406,7 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
 
 - (BOOL)openEncoder:(size_t)width height:(size_t)height {
     [self closeEncoder];
+    _encoderGen++;
     NSDictionary *hardware = @{
         (id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: @YES,
         (id)kVTVideoEncoderSpecification_EnableLowLatencyRateControl: @YES, // one picture in, one out
@@ -395,6 +442,7 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
     size_t w = CVPixelBufferGetWidth(_last), h = CVPixelBufferGetHeight(_last);
     if ((!_encoder || w != _width || h != _height) && ![self openEncoder:w height:h]) return [self over:KsEndFailed];
     BOOL key = _wantKey;
+    uint64_t gen = _encoderGen;
     int64_t pts = MAX(ptsUs, _lastPts + 1);
     _lastPts = pts;
     _wantKey = NO;
@@ -403,16 +451,16 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
     NSDictionary *options = key ? @{ (id)kVTEncodeFrameOptionKey_ForceKeyFrame: @YES } : nil;
     OSStatus status = VTCompressionSessionEncodeFrameWithOutputHandler(_encoder, _last, CMTimeMake(pts, 1000000), kCMTimeInvalid,
         (__bridge CFDictionaryRef)options, NULL, ^(OSStatus s, VTEncodeInfoFlags flags, CMSampleBufferRef out) {
-            BOOL sent = s == noErr && out && !(flags & kVTEncodeInfo_FrameDropped) && [self send:out];
-            dispatch_async(self->_queue, ^{ [self encoded:sent key:key status:s]; });
+            BOOL sent = !atomic_load(&self->_stopping) && s == noErr && out && !(flags & kVTEncodeInfo_FrameDropped) && [self send:out];
+            dispatch_async(self->_queue, ^{ [self encoded:sent key:key status:s gen:gen]; });
         });
-    if (status != noErr) [self encoded:NO key:key status:status];
+    if (status != noErr) [self encoded:NO key:key status:status gen:gen];
 }
 
-- (void)encoded:(BOOL)sent key:(BOOL)key status:(OSStatus)status {
-    _inEncoder--;
+- (void)encoded:(BOOL)sent key:(BOOL)key status:(OSStatus)status gen:(uint64_t)gen {
+    if (_over || gen != _encoderGen) return;
+    if (_inEncoder > 0) _inEncoder--;
     if (key) _keyInEncoder = NO;
-    if (_over) return;
     if (status != noErr) { // for example after sleep: start again with a new encoder
         NSLog(@"Kiran Beam: encoder: %d", (int)status);
         if (++_failures > 3) return [self over:KsEndFailed];
@@ -431,6 +479,7 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
 
 /// Encoder thread: one picture as Annex B, with the SPS and PPS in front of every keyframe.
 - (BOOL)send:(CMSampleBufferRef)sample {
+    if (atomic_load(&_stopping)) return NO;
     static const uint8_t start[4] = { 0, 0, 0, 1 };
     CMBlockBufferRef block = CMSampleBufferGetDataBuffer(sample);
     if (!block) return NO;

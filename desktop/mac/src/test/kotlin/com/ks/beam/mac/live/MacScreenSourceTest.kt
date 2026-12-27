@@ -187,7 +187,9 @@ class MacScreenSourceTest {
         assertEquals(listOf(0.0, 472.0, 640.0, 360.0), clamp(-30.0, 900.0, 640.0, 360.0), "moved back in, same size")
         assertEquals(listOf(0.0, 0.0, 1280.0, 832.0), clamp(10.0, 10.0, 5000.0, 5000.0))
         assertEquals(listOf(10.5, 10.0, 640.0, 360.0), clamp(10.4, 10.1, 640.2, 360.1), "whole pixels")
-        assertEquals(listOf(0.0, 0.0, 1280.0, 832.0), clamp(Double.NaN, 0.0, 10.0, 10.0))
+        assertEquals(listOf(0.0, 0.0, 0.0, 0.0), clamp(Double.NaN, 0.0, 10.0, 10.0), "invalid area fails closed")
+        assertEquals(listOf(0.0, 0.0, 0.0, 0.0), clamp(0.0, 0.0, 0.0, 10.0), "zero width fails closed")
+        assertEquals(listOf(0.0, 0.0, 0.0, 0.0), clamp(0.0, 0.0, 10.0, -5.0), "negative height fails closed")
         assertEquals(32.0, clamp(0.0, 0.0, 1.0, 1.0)[2])
     }
 

@@ -61,6 +61,9 @@ class LiveCast(
     private val over = AtomicBoolean()
     private val shown = AtomicBoolean()
     private val closed = CountDownLatch(1)
+    private val captureEnded = CountDownLatch(1)
+    @Volatile private var captureStarted = false
+    @Volatile private var currentArea: LiveArea? = (what as? LiveWhat.Part)?.area
     @Volatile private var capture: LiveCapture? = null
     @Volatile private var route: LiveRoute? = null
     @Volatile private var cast: Cast? = null
@@ -75,7 +78,10 @@ class LiveCast(
     }
 
     /** Moves the shown part of the screen. */
-    fun move(area: LiveArea) { capture?.move(area) }
+    fun move(area: LiveArea) {
+        currentArea = area
+        capture?.move(area)
+    }
 
     override fun close() = end(LiveResult.Stopped)
 
@@ -119,15 +125,26 @@ class LiveCast(
                 to.frame(annexB, ptsUs, key)
                 if (!over.get() && shown.compareAndSet(false, true)) onShown()
             }
-            override fun ended(reason: LiveEnd) { to.ended(reason); end(LiveResult.of(reason)) }
+            override fun ended(reason: LiveEnd) {
+                captureEnded.countDown()
+                to.ended(reason)
+                end(LiveResult.of(reason))
+            }
         }
+        val startWhat = if (what is LiveWhat.Part) LiveWhat.Part(what.display, currentArea ?: what.area) else what
+        captureStarted = true
         val running = try {
-            source.start(what, sink)
+            source.start(startWhat, sink)
         } catch (e: Exception) {
+            captureEnded.countDown()
             to.ended(LiveEnd.Failed)
             return end(LiveResult.Failed)
         }
         capture = running
+        if (startWhat is LiveWhat.Part) {
+            val latest = currentArea
+            if (latest != null && latest != startWhat.area) running.move(latest)
+        }
         to.needKeyframe = running::requestKeyframe
         if (over.get()) running.close()
     }
@@ -136,6 +153,7 @@ class LiveCast(
         if (!over.compareAndSet(false, true)) return
         background("ks-beam-live-end") {
             runCatching { capture?.close() }
+            if (captureStarted) captureEnded.await(2000, TimeUnit.MILLISECONDS)
             runCatching { route?.close() }
             runCatching { cast?.close() }
             closed.countDown()

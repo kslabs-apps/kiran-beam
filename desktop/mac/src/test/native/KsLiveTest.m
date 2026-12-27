@@ -131,6 +131,10 @@ KS_API void ks_test_fit(double width, double height, double scale, double *out) 
 }
 KS_API void ks_test_clamp(double x, double y, double w, double h, double displayW, double displayH, double scale, double *out) {
     CGRect r = KsClamp(CGRectMake(x, y, w, h), CGSizeMake(displayW, displayH), scale);
+    if (CGRectIsNull(r)) {
+        out[0] = 0; out[1] = 0; out[2] = 0; out[3] = 0;
+        return;
+    }
     out[0] = r.origin.x; out[1] = r.origin.y; out[2] = r.size.width; out[3] = r.size.height;
 }
 

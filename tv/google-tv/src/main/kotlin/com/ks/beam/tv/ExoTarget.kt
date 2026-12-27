@@ -93,7 +93,14 @@ class ExoTarget(
         }
     }
 
-    private fun onMain(block: () -> Unit) { main.post { block(); refresh() } }
+    private fun onMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+            refresh()
+        } else {
+            main.post { block(); refresh() }
+        }
+    }
 
     override fun load(url: String, title: String, mimeType: String?) {
         cachedFailed = false

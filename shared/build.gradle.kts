@@ -28,7 +28,10 @@ val liveBuild by tasks.registering {
 }
 if (devVariant) {
     gradle.taskGraph.whenReady {
-        val release = allTasks.filter { it.project.path.startsWith(":desktop") && it.name.contains("release", ignoreCase = true) }
+        val blocked = listOf("release", "packagedmg", "packagemsi", "packagedistribution", "packageuberjar")
+        val release = allTasks.filter {
+            it.project.path.startsWith(":desktop") && blocked.any { word -> it.name.contains(word, ignoreCase = true) }
+        }
         if (release.isNotEmpty()) throw GradleException("Refusing to run ${release.map { it.path }} with -PksVariant=dev.")
     }
 }

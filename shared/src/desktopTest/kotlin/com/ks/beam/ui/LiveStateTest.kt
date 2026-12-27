@@ -518,6 +518,69 @@ class LiveStateTest {
         assertEquals(LiveResult.entries.size, LiveResult.entries.map { liveSentence(it).key }.toSet().size)
     }
 
+    @Test fun movingThePartWhileStartingUsesTheNewestArea() = Tv().use { tv ->
+        val screens = FakeScreens()
+        val startArea = LiveArea(10.0, 20.0, 400.0, 225.0)
+        val movedArea = LiveArea(120.0, 80.0, 500.0, 280.0)
+        val source = object : com.ks.beam.core.live.ScreenSource by screens.source {
+            override fun start(what: LiveWhat, sink: com.ks.beam.core.live.LiveSink) = screens.source.start(what, sink)
+        }
+        val started = java.util.concurrent.atomic.AtomicReference<LiveWhat?>(null)
+        val cast = com.ks.beam.core.live.LiveCast(
+            tv.renderer(),
+            object : com.ks.beam.core.live.ScreenSource by source {
+                override fun start(what: LiveWhat, sink: com.ks.beam.core.live.LiveSink): com.ks.beam.core.live.LiveCapture {
+                    started.set(what)
+                    return source.start(what, sink)
+                }
+            },
+            LiveWhat.Part(1L, startArea),
+            LiveWay.Quick,
+            "Test Mac",
+            DevOnlyCodePairing("123456"),
+        )
+        cast.move(movedArea)
+        cast.start()
+        waitFor("capture started") { started.get() != null }
+        assertEquals(LiveWhat.Part(1L, movedArea), started.get())
+        cast.close()
+        cast.awaitClosed(3000)
+    }
+
+    @Test fun awaitClosedWaitsForAsyncCaptureEnd() = Tv().use { tv ->
+        val asyncEnded = java.util.concurrent.atomic.AtomicBoolean(false)
+        val ready = java.util.concurrent.CountDownLatch(1)
+        val asyncSource = object : com.ks.beam.core.live.ScreenSource {
+            override fun permitted() = true
+            override fun askPermission() {}
+            override fun canAddScreen() = false
+            override fun windows() = emptyList<LiveWindow>()
+            override fun displays() = listOf(1L)
+            override fun start(what: LiveWhat, sink: com.ks.beam.core.live.LiveSink): com.ks.beam.core.live.LiveCapture {
+                ready.countDown()
+                return object : com.ks.beam.core.live.LiveCapture {
+                    override fun requestKeyframe() {}
+                    override fun move(area: LiveArea) {}
+                    override fun close() {
+                        Thread {
+                            Thread.sleep(200)
+                            asyncEnded.set(true)
+                            sink.ended(LiveEnd.Stopped)
+                        }.start()
+                    }
+                }
+            }
+        }
+        val cast = com.ks.beam.core.live.LiveCast(
+            tv.renderer(), asyncSource, LiveWhat.Whole(1L), LiveWay.Quick, "Test Mac", DevOnlyCodePairing("123456"),
+        )
+        cast.start()
+        assertTrue(ready.await(3, java.util.concurrent.TimeUnit.SECONDS))
+        cast.close()
+        cast.awaitClosed(3000)
+        assertTrue(asyncEnded.get(), "awaitClosed returned before async capture finished")
+    }
+
     @Test fun theFrameStaysOnTheScreen() {
         val size = LiveSize(1440.0, 900.0)
         val first = LiveState.firstPart(size)

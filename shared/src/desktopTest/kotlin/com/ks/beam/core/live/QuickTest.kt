@@ -327,6 +327,46 @@ class QuickTest {
         assertFalse(seal.seal(1).contentEquals(seal.seal(1)), "the same message is never sealed the same way twice")
     }
 
+    @Test fun aStoppedSessionIsRefusedOutsideTheLock() {
+        val screen = Screen()
+        Pair(screen).use { first ->
+            first.awaitReady()
+            // Capture the second sender getting BUSY while the first keeps running and receiving keyframes.
+            val second = Pair(screen, tv = first.tv, name = "Other")
+            try {
+                waitFor("busy") { second.ends.toList() == listOf(LiveResult.Busy) }
+                val before = first.keysAsked
+                first.tv.requestKeyframe()
+                waitFor("first still gets keyframe requests") { first.keysAsked > before }
+            } finally {
+                second.sender.close()
+            }
+            // Also verify a raw STOP refusal using the same session id after tv.stop() doesn't leave the receiver stuck.
+            val pairing = DevOnlyCodePairing("123456")
+            Socket(loopback, first.tv.port).use { s ->
+                s.soTimeout = 2000
+                val n1 = ByteArray(LiveWire.NONCE_BYTES).also(LiveWire.random::nextBytes)
+                s.getOutputStream().write(LiveWire.hello(n1))
+                val n2 = LiveWire.readHello(s.getInputStream(), System.nanoTime() + 2_000_000_000L)
+                val keys = pairing.keys(n1, n2)
+                s.getOutputStream().write(LiveSeal(keys.toTv).seal(LiveWire.START, ByteArray(LiveWire.SESSION_BYTES) { 9 }, "Raw".toByteArray()))
+                val reply = LiveWire.read(s.getInputStream(), LiveSeal(keys.toSender), LiveWire.MAX_SMALL)
+                assertEquals(LiveWire.BUSY, reply[0].toInt())
+            }
+            first.tv.stop()
+            Socket(loopback, first.tv.port).use { s ->
+                s.soTimeout = 2000
+                val n1 = ByteArray(LiveWire.NONCE_BYTES).also(LiveWire.random::nextBytes)
+                s.getOutputStream().write(LiveWire.hello(n1))
+                val n2 = LiveWire.readHello(s.getInputStream(), System.nanoTime() + 2_000_000_000L)
+                val keys = pairing.keys(n1, n2)
+                s.getOutputStream().write(LiveSeal(keys.toTv).seal(LiveWire.START, ByteArray(LiveWire.SESSION_BYTES) { 7 }, "Other".toByteArray()))
+                val reply = LiveWire.read(s.getInputStream(), LiveSeal(keys.toSender), LiveWire.MAX_SMALL)
+                assertEquals(LiveWire.READY, reply[0].toInt())
+            }
+        }
+    }
+
     @Test fun thisBuildCannotPairByCode() {
         // Only -PksVariant=dev turns the trial pairing on, and the tests run without it.
         assertFalse(DevOnlyCodePairing.allowed)

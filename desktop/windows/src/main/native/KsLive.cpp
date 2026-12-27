@@ -41,13 +41,22 @@ static const int64_t kSharpenUs = 120000;     // after the last change, the stil
 
 // ---- Places ---------------------------------------------------------------------------------------------
 
+static bool KsValidArea(KsArea a) {
+    return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.width) && std::isfinite(a.height) &&
+        a.width > 0 && a.height > 0;
+}
+
 SIZE KsFit(double w, double h) {
+    if (!std::isfinite(w) || !std::isfinite(h) || !(w > 0) || !(h > 0)) return { 2, 2 };
     double s = std::min({ 1.0, 1920.0 / std::max(w, 1.0), 1080.0 / std::max(h, 1.0) });
     auto even = [](double v) { return std::max(2L, (LONG)std::floor(v / 2 + 0.001) * 2); };
     return { even(w * s), even(h * s) };
 }
 
 KsArea KsClamp(KsArea a, double w, double h) {
+    if (!KsValidArea(a) || !std::isfinite(w) || !std::isfinite(h) || !(w > 0) || !(h > 0)) {
+        return { 0.0, 0.0, 0.0, 0.0 };
+    }
     double aw = std::round(std::clamp(a.width, std::min(16.0, w), w)), ah = std::round(std::clamp(a.height, std::min(16.0, h), h));
     return { std::round(std::clamp(a.x, 0.0, w - aw)), std::round(std::clamp(a.y, 0.0, h - ah)), aw, ah };
 }
@@ -343,17 +352,30 @@ static std::vector<Nal> nals(const std::vector<uint8_t> &b) {
 
 // ---- One picture on its way to the TV ---------------------------------------------------------------------
 
-/// Kiran Beam's own windows are never in the picture, as on the Mac.
-static void hideOwnWindows(bool hide) {
-    EnumWindows([](HWND w, LPARAM hide) -> BOOL {
+/// Tracks Kiran Beam windows hidden by a session so KsOutline windows stay excluded on close.
+static void hideOwnWindows(std::vector<HWND> &hidden) {
+    struct Ctx { std::vector<HWND> *hidden; } ctx = { &hidden };
+    EnumWindows([](HWND w, LPARAM p) -> BOOL {
         DWORD pid = 0;
         GetWindowThreadProcessId(w, &pid);
-        if (pid == GetCurrentProcessId() && IsWindowVisible(w)) SetWindowDisplayAffinity(w, hide ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
+        if (pid != GetCurrentProcessId() || !IsWindowVisible(w)) return TRUE;
+        DWORD affinity = WDA_NONE;
+        if (GetWindowDisplayAffinity(w, &affinity) && affinity == WDA_EXCLUDEFROMCAPTURE) return TRUE;
+        if (SetWindowDisplayAffinity(w, WDA_EXCLUDEFROMCAPTURE)) {
+            ((Ctx *)p)->hidden->push_back(w);
+        }
         return TRUE;
-    }, hide);
+    }, (LPARAM)&ctx);
 }
 
-class Session {
+static void restoreOwnWindows(std::vector<HWND> &hidden) {
+    for (HWND w : hidden) {
+        if (IsWindow(w)) SetWindowDisplayAffinity(w, WDA_NONE);
+    }
+    hidden.clear();
+}
+
+class Session : public std::enable_shared_from_this<Session> {
 public:
     Session(int64_t n, KsWhat w, int64_t t, KsArea a, KsFormatCallback f, KsFrameCallback p, KsEndCallback e)
         : number(n), what(w), target(t), area(a), format(f), frame(p), end(e) {}
@@ -392,9 +414,10 @@ private:
             if (!IsWindow((HWND)(intptr_t)target)) { finish(KsEndWindowClosed); return true; }
             check_hresult(interop->CreateForWindow((HWND)(intptr_t)target, id, winrt::put_abi(item)));
         } else {
+            if (what == KsWhatPart && !KsValidArea(area)) { finish(KsEndFailed); return false; }
             if (IsRectEmpty(&(display = KsDisplay(target)))) return false;
             check_hresult(interop->CreateForMonitor((HMONITOR)(intptr_t)target, id, winrt::put_abi(item)));
-            hideOwnWindows(true);
+            hideOwnWindows(hiddenWindows);
         }
 
         D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
@@ -413,17 +436,22 @@ private:
         winrtDevice = wrapped.as<wgd::Direct3D11::IDirect3DDevice>();
         poolSize = item.Size();
         pool = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(winrtDevice, wgd::DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, poolSize);
-        arrived = pool.FrameArrived(winrt::auto_revoke, [this](auto &&from, auto &&) {
+        std::weak_ptr<Session> weak = shared_from_this();
+        arrived = pool.FrameArrived(winrt::auto_revoke, [weak](auto &&from, auto &&) {
+            auto self = weak.lock();
+            if (!self) return;
             auto next = from.TryGetNextFrame();
             if (!next) return;
-            std::lock_guard l(lock);
-            if (stopping) return;
-            if (held) held.Close();
-            held = next;
-            fresh = true;
-            wake.notify_all();
+            std::lock_guard l(self->lock);
+            if (self->stopping) return;
+            if (self->held) self->held.Close();
+            self->held = next;
+            self->fresh = true;
+            self->wake.notify_all();
         });
-        closed = item.Closed(winrt::auto_revoke, [this](auto &&, auto &&) { finish(what == KsWhatWindow ? KsEndWindowClosed : KsEndFailed); });
+        closed = item.Closed(winrt::auto_revoke, [weak](auto &&, auto &&) {
+            if (auto self = weak.lock()) self->finish(self->what == KsWhatWindow ? KsEndWindowClosed : KsEndFailed);
+        });
         session = pool.CreateCaptureSession(item);
         using Info = winrt::Windows::Foundation::Metadata::ApiInformation;
         if (Info::IsPropertyPresent(L"Windows.Graphics.Capture.GraphicsCaptureSession", L"IsBorderRequired")) try {
@@ -448,6 +476,7 @@ private:
                 // Windows does not always tell that a captured window was closed.
                 if (!stopping && what == KsWhatWindow && !IsWindow((HWND)(intptr_t)target)) { stopping = true; reason = KsEndWindowClosed; }
                 if (stopping) return;
+                if (what != KsWhatWindow) hideOwnWindows(hiddenWindows);
                 if (!something() && !resized && !sharpen) continue;
                 int64_t early = last + kLeastGapUs - nowUs();
                 if (early > 0) { // the newest picture after the gap, not the first
@@ -469,6 +498,7 @@ private:
                 RECT from = { 0, 0, (LONG)std::min<UINT>(room.Width, std::max(1, now.Width)), (LONG)std::min<UINT>(room.Height, std::max(1, now.Height)) };
                 if (what == KsWhatPart) {
                     KsArea a = KsClamp(area, from.right, from.bottom);
+                    if (!KsValidArea(a)) { stopping = true; reason = KsEndFailed; return; }
                     from = { (LONG)a.x, (LONG)a.y, (LONG)(a.x + a.width), (LONG)(a.y + a.height) };
                 }
                 SIZE want = KsFit(from.right - from.left, from.bottom - from.top);
@@ -563,6 +593,10 @@ private:
 
     /// Every whole picture carries its parameter sets in front; the TV is told a new size before it.
     void send(const Encoded &e) {
+        {
+            std::lock_guard l(lock);
+            if (stopping) return;
+        }
         auto parts = nals(e.bytes);
         bool key = e.key;
         for (auto &n : parts) {
@@ -597,7 +631,7 @@ private:
         std::lock_guard l(lock);
         held = nullptr;
         encoder = nullptr;
-        if (what != KsWhatWindow) hideOwnWindows(false);
+        if (what != KsWhatWindow) restoreOwnWindows(hiddenWindows);
     }
 
     const int64_t number;
@@ -615,6 +649,7 @@ private:
     wgc::Direct3D11CaptureFrame held{ nullptr };
 
     RECT display = {};
+    std::vector<HWND> hiddenWindows;
     wgc::GraphicsCaptureItem item{ nullptr };
     wgc::Direct3D11CaptureFramePool pool{ nullptr };
     wgc::GraphicsCaptureSession session{ nullptr };
