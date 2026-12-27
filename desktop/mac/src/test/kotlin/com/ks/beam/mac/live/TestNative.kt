@@ -24,6 +24,14 @@ internal interface TestNative : Library {
     fun ks_test_clamp(x: Double, y: Double, w: Double, h: Double, displayW: Double, displayH: Double, scale: Double, out: DoubleArray)
     fun ks_test_memory(): Long
     fun ks_test_own_window(): Long
+    fun ks_test_outline_drag(area: DoubleArray, pressX: Double, pressY: Double, byX: Double, byY: Double, displayW: Double, displayH: Double, out: DoubleArray): Int
+    fun ks_test_outline_strips(area: DoubleArray, displayW: Double, displayH: Double, thick: Double, out: DoubleArray)
+    fun ks_test_outline_button(area: DoubleArray, w: Double, h: Double, displayW: Double, displayH: Double, whole: Int, out: DoubleArray)
+    fun ks_test_outline_draw(path: String, width: Double, height: Double, area: DoubleArray, movable: Int): Int
+    fun ks_test_never_on_screen(): Int
+    fun ks_test_panels(out: DoubleArray, room: Int): Int
+    fun ks_test_panel_drag(byX: Double, byY: Double): Int
+    fun ks_test_panel_stop(): Int
 
     companion object {
         val lib: TestNative by lazy { Native.load(KsLive.path(), TestNative::class.java) }

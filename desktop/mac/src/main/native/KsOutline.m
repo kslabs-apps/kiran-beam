@@ -338,16 +338,18 @@ static CGPoint mouse(void) { NSPoint p = NSEvent.mouseLocation; return CGPointMa
 // ---- For Kotlin -----------------------------------------------------------------------------------------
 
 static void onMain(int64_t number, void (^block)(KsOutline *)) {
-    dispatch_async(dispatch_get_main_queue(), ^{ if (current && currentNumber == number) block(current); });
+    dispatch_async(dispatch_get_main_queue(), ^{ @autoreleasepool { if (current && currentNumber == number) block(current); } });
 }
 
 /// `target`: the window, or the display. The rectangle is for a part only, in points of its display.
 KS_API void ks_outline_show(int64_t number, int32_t what, int64_t target, double x, double y, double width, double height,
                             KsMovedCallback moved, KsPressedCallback pressed) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        [current close];
-        currentNumber = number;
-        current = [[KsOutline alloc] initWithWhat:what target:target area:CGRectMake(x, y, width, height) moved:moved pressed:pressed];
+        @autoreleasepool {
+            [current close];
+            currentNumber = number;
+            current = [[KsOutline alloc] initWithWhat:what target:target area:CGRectMake(x, y, width, height) moved:moved pressed:pressed];
+        }
     });
 }
 KS_API void ks_outline_move(int64_t number, double x, double y, double width, double height) {

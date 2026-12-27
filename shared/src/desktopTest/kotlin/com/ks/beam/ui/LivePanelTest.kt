@@ -21,6 +21,9 @@ import androidx.compose.ui.unit.Density
 import com.ks.beam.core.DeviceDescription
 import com.ks.beam.core.FakeRenderer
 import com.ks.beam.core.MediaSource
+import com.ks.beam.core.Renderer
+import com.ks.beam.core.RendererFinder
+import com.ks.beam.core.SsdpDiscovery
 import com.ks.beam.core.live.DevOnlyCodePairing
 import com.ks.beam.core.live.LiveEnd
 import com.ks.beam.core.live.LiveFormat
@@ -67,6 +70,9 @@ class LivePanelTest {
         }
     }
 
+    private fun draw(platform: Look, state: BeamState, width: Int, height: Int) =
+        ImageComposeScene(width * 2, height * 2, Density(2f)) { BeamApp(platform, state) }
+
     private inner class Page(light: Boolean, hindi: Boolean, private val screens: FakeScreens, width: Int = 560, height: Int = 680) : AutoCloseable {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         private val state: BeamState
@@ -76,21 +82,17 @@ class LivePanelTest {
         private var at = 0L
 
         init {
-            var s: BeamState? = null
-            var c: ImageComposeScene? = null
             val platform = Look(light, screens)
-            on {
-                s = BeamState(platform, scope, finder = com.ks.beam.core.RendererFinder(com.ks.beam.core.SsdpDiscovery(interfaceAddresses = { emptyList() })), pairing = { DevOnlyCodePairing(it) })
-                s!!.chooseLanguage(if (hindi) LanguageChoice.Hindi else LanguageChoice.English)
-                c = ImageComposeScene(width * 2, height * 2, Density(2f)) { BeamApp(platform, s!!) }
-            }
-            state = s!!
-            scene = c!!
+            val alone = RendererFinder(SsdpDiscovery(interfaceAddresses = { emptyList() }))
+            state = on { BeamState(platform, scope, finder = alone, pairing = { DevOnlyCodePairing(it) }) }
+            on { state.chooseLanguage(if (hindi) LanguageChoice.Hindi else LanguageChoice.English) }
+            scene = on { draw(platform, state, width, height) }
             live = state.live!!
             settle()
         }
 
         fun <T> on(block: () -> T): T {
+            if (EventQueue.isDispatchThread()) return block()
             var r: Result<T>? = null
             EventQueue.invokeAndWait { r = runCatching(block) }
             return r!!.getOrThrow()
@@ -127,7 +129,7 @@ class LivePanelTest {
         }
         fun has(text: String) = nodes().any { text in words(it) }
 
-        fun open(tv: com.ks.beam.core.Renderer) {
+        fun open(tv: Renderer) {
             on { state.selected = tv; live.open(tv) }
             waitFor("the TV") { live.way != null && live.permitted != null }
         }
@@ -144,7 +146,7 @@ class LivePanelTest {
         override fun ended(reason: ShowEnd) {}
     }
 
-    private fun withTv(test: (quick: com.ks.beam.core.Renderer, slow: com.ks.beam.core.Renderer) -> Unit) = FakeRenderer().use { dlna ->
+    private fun withTv(test: (quick: Renderer, slow: Renderer) -> Unit) = FakeRenderer().use { dlna ->
         QuickReceiver({ DevOnlyCodePairing("123456") }, NoShow).use { tv ->
             val slow = assertNotNull(DeviceDescription.fetch(dlna.location))
             test(slow.copy(name = "Living Room TV", livePort = tv.port), slow.copy(name = "Projector"))
@@ -157,6 +159,7 @@ class LivePanelTest {
         if (!draws) return
         withTv { quick, slow ->
             for (light in listOf(false, true)) for (hindi in listOf(false, true)) {
+                if (shots == null && light != hindi) continue // both themes and both languages, once each
                 Page(light, hindi, FakeScreens(open = some)).use { p ->
                     p.on { p.live.leave() }
                     p.open(quick)

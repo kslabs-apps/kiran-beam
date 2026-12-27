@@ -130,17 +130,18 @@ internal fun ColumnScope.LivePanel(state: LiveState) {
         when (state.phase) {
             LivePhase.Choosing -> Choices(state, tv.name)
             LivePhase.Permission -> {
-                Title(stringResource(Res.string.live_title, tv.name))
+                Title(stringResource(Res.string.live_title, tv.name), Modifier.padding(bottom = 12.dp))
                 Text(stringResource(Res.string.live_why), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
             LivePhase.PermissionAsked -> {
-                Title(stringResource(Res.string.live_title, tv.name))
+                Title(stringResource(Res.string.live_title, tv.name), Modifier.padding(bottom = 12.dp))
                 Text(stringResource(Res.string.live_allow_how), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
             LivePhase.Starting, LivePhase.Showing -> Showing(state, tv.name)
         }
         Spacer(Modifier.height(16.dp))
     }
+    Spacer(Modifier.height(8.dp))
     when (state.phase) {
         LivePhase.Choosing -> MainButton(stringResource(Res.string.live_start), state.canStart, state::start)
         LivePhase.Permission -> {
@@ -184,8 +185,10 @@ private fun about(choice: LiveChoice) = when (choice) {
 
 @Composable
 private fun ColumnScope.Choices(state: LiveState, tv: String) {
-    TextButton(onClick = state::leave) { Text("←  " + stringResource(Res.string.common_back)) }
-    Title(stringResource(Res.string.live_title, tv))
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
+        Title(stringResource(Res.string.live_title, tv), Modifier.weight(1f))
+        TextButton(onClick = state::leave) { Text(stringResource(Res.string.common_back)) }
+    }
     state.result?.let { Notice(stringResource(liveSentence(it)), bad = it != LiveResult.Stopped && it != LiveResult.StoppedOnTv) }
     when (state.way) {
         null -> Quiet(stringResource(Res.string.live_asking))
@@ -242,11 +245,12 @@ private fun ChoiceCard(state: LiveState, choice: LiveChoice, modifier: Modifier)
     val colors = MaterialTheme.colorScheme
     Surface(
         shape = CardShape,
-        color = if (chosen) colors.secondaryContainer else colors.surfaceVariant,
+        color = if (chosen) colors.secondaryContainer else if (offered) colors.surfaceVariant else colors.surface,
         contentColor = if (chosen) colors.onSecondaryContainer else colors.onSurfaceVariant,
         border = when {
             focused -> BorderStroke(3.dp, colors.onSurface)
             chosen -> BorderStroke(2.dp, colors.primary)
+            !offered -> BorderStroke(1.dp, colors.outlineVariant)
             else -> null
         },
         modifier = modifier.clip(CardShape).selectable(
@@ -371,7 +375,7 @@ private fun ColumnScope.Showing(state: LiveState, tv: String) {
         Text(stringResource(if (starting) Res.string.live_starting else Res.string.live_showing, tv), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Spacer(Modifier.height(6.dp))
-    Title(state.window?.takeIf { state.choice == LiveChoice.Window }?.let(::title) ?: stringResource(name(state.choice)))
+    Title(state.window?.takeIf { state.choice == LiveChoice.Window }?.let(::title) ?: stringResource(name(state.choice)), Modifier.padding(bottom = 12.dp))
     if (state.lost) Notice(stringResource(Res.string.live_lost), bad = true)
     if (state.way == LiveWay.Slow) Notice(stringResource(Res.string.live_watch_only))
     if (state.choice == LiveChoice.Part) Frame(state)
@@ -379,10 +383,10 @@ private fun ColumnScope.Showing(state: LiveState, tv: String) {
 }
 
 @Composable
-private fun Title(text: String) {
+private fun Title(text: String, modifier: Modifier) {
     Text(
         text, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(bottom = 12.dp).semantics { heading() },
+        modifier = modifier.semantics { heading() },
     )
 }
 

@@ -99,14 +99,15 @@ class LiveState(
     val busy: Boolean get() = phase == LivePhase.Starting || phase == LivePhase.Showing
     val needsCode: Boolean get() = way == LiveWay.Quick
     val canStart: Boolean
-        get() = phase == LivePhase.Choosing && permitted != null && (way == LiveWay.Quick || way == LiveWay.Slow) &&
-            (!needsCode || code.length == CODE_DIGITS) &&
-            when (choice) {
-                // Without the permission there is no list yet: Start then explains it first.
-                LiveChoice.Window -> window != null || permitted == false
-                LiveChoice.Part, LiveChoice.Whole -> display != null
-                LiveChoice.SecondScreen -> second == SecondScreen.Offered
-            }
+        get() = phase == LivePhase.Choosing && (way == LiveWay.Quick || way == LiveWay.Slow) &&
+            // Without the permission Start explains that first, whatever else is still to be filled in.
+            (permitted == false || permitted == true && complete)
+    private val complete: Boolean
+        get() = (!needsCode || code.length == CODE_DIGITS) && when (choice) {
+            LiveChoice.Window -> window != null
+            LiveChoice.Part, LiveChoice.Whole -> display != null
+            LiveChoice.SecondScreen -> second == SecondScreen.Offered
+        }
 
     private var cast: LiveCast? = null
     /** The showing that ended last; the TV may not have been told yet. */
@@ -208,7 +209,7 @@ class LiveState(
             val ok = withContext(Dispatchers.IO) { runCatching { screens.source.permitted() }.getOrDefault(false) }
             if (mine != turn) return@launch
             permitted = ok
-            if (ok) begin() else phase = LivePhase.Permission
+            if (!ok) phase = LivePhase.Permission else if (complete) begin() else loadWindows()
         }
     }
 

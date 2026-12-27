@@ -74,7 +74,7 @@
   "live.why": "To show your screen on the TV, Kiran Beam has to read it. macOS asks you to allow that and calls it Screen Recording. Kiran Beam reads the screen only while you show it, and keeps nothing.",
   "live.continue": "Continue",
   "live.notNow": "Not now",
-  "live.allowHow": "Turn on Kiran Beam in System Settings > Privacy & Security > Screen Recording. Then quit Kiran Beam and open it again. Without this you can still cast files.",
+  "live.allowHow": "Turn on Kiran Beam in System Settings > Privacy & Security > Screen & System Audio Recording. Then quit Kiran Beam and open it again. Without this you can still cast files.",
   "live.openSettings": "Open System Settings",
   "live.endStopped": "Stopped. Nothing from your Mac is on the TV now.",
   "live.endOnTv": "It was stopped on the TV.",
