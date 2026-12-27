@@ -4,8 +4,9 @@
 #import <VideoToolbox/VideoToolbox.h>
 #import <mach/mach.h>
 
-/// A grey page with sharp lines like text, and a bar that moves with `seed`. NV12.
+/// A grey page with sharp lines like text, and a bar that moves with `seed`; below zero: noise, the hardest picture. NV12.
 static uint8_t luma(int x, int y, int seed, int width) {
+    if (seed < 0) { uint32_t n = (uint32_t)(x * 374761393 + y * 668265263 + seed * 974634777); n = (n ^ (n >> 13)) * 1274126177u; return 16 + (n >> 24) % 220; }
     int bar = (seed * 8) % width;
     if (x >= bar && x < bar + 64) return 60;
     return (y % 20 < 10 && ((x / 3) * 7 + y / 20) % 5 < 2) ? 30 : 220;

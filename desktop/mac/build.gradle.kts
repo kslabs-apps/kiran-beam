@@ -60,6 +60,16 @@ tasks.test {
     dependsOn(liveTestLibrary)
     systemProperty("compose.application.resources.dir", layout.buildDirectory.dir("live/test/macos-arm64").get().asFile.path)
 }
+// For aiDevTest/live-try.sh, which starts Java itself.
+tasks.register("liveTryClasspath") {
+    description = "Builds what the DEV command live-try.sh runs."
+    dependsOn(liveTestLibrary, tasks.testClasses)
+    val classpath: FileCollection = sourceSets.test.get().runtimeClasspath
+    val file = layout.buildDirectory.file("live/try.classpath")
+    inputs.files(classpath)
+    outputs.file(file)
+    doLast { file.get().asFile.writeText(classpath.asPath) }
+}
 
 // jpackage needs MAJOR >= 1; untagged development builds package as 1.0.0.
 val versionName = (rootProject.extra["appVersionName"] as String).substringBefore('-')

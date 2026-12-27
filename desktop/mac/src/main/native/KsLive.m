@@ -373,6 +373,7 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
         (id)kVTCompressionPropertyKey_AverageBitRate: @(kBitsPerSecond),
         (id)kVTCompressionPropertyKey_ExpectedFrameRate: @(kFramesPerSecond),
         (id)kVTCompressionPropertyKey_MaxKeyFrameInterval: @(INT32_MAX), // only when asked for
+        (id)kVTCompressionPropertyKey_ReferenceBufferCount: @1, // a TV that holds as many pictures as it may, holds one
         (id)kVTCompressionPropertyKey_ColorPrimaries: (id)kCVImageBufferColorPrimaries_ITU_R_709_2,
         (id)kVTCompressionPropertyKey_TransferFunction: (id)kCVImageBufferTransferFunction_ITU_R_709_2,
         (id)kVTCompressionPropertyKey_YCbCrMatrix: (id)kCVImageBufferYCbCrMatrix_ITU_R_709_2,

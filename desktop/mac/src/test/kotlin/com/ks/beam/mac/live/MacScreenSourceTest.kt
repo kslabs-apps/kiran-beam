@@ -100,26 +100,38 @@ class MacScreenSourceTest {
         assertTrue(r.awaitEnd())
     }
 
-    @Test fun staysNearTheBitRateAt60PicturesASecond() {
-        if (!mac) return
+    /** 4 seconds at 60 a second: every picture comes out, and the hardest one stays near 8 Mbit/s. */
+    private fun fourSeconds(name: String, seed: (Int) -> Int): Pair<Int, Double> {
         val r = Recorder()
         val s = start(r)
         val began = System.nanoTime()
-        val count = 240
-        repeat(count) { i ->
+        repeat(240) { i ->
             val due = began + i * 1_000_000_000L / 60
             while (System.nanoTime() < due) Thread.sleep(1)
-            test.ks_test_push(s.number, 1920, 1080, i, nowUs())
+            test.ks_test_push(s.number, 1920, 1080, seed(i), nowUs())
         }
         val seconds = (System.nanoTime() - began) / 1e9
         Thread.sleep(300)
         val rate = r.frames.sumOf { it.bytes.size } * 8 / seconds / 1e6
-        println("60 a second: $count pictures in ${"%.2f".format(seconds)} s, ${r.frames.size} out, ${"%.1f".format(rate)} Mbit/s, largest ${r.frames.maxOf { it.bytes.size } / 1024} KB")
-        assertTrue(rate < 10, "$rate Mbit/s")
-        assertTrue(r.frames.size >= count * 95 / 100, "only ${r.frames.size} of $count pictures came out")
+        println("$name: 240 pictures in ${"%.2f".format(seconds)} s, ${r.frames.size} out, ${"%.1f".format(rate)} Mbit/s, largest ${r.frames.maxOf { it.bytes.size } / 1024} KB")
         assertTrue(r.frames.zipWithNext().all { (a, b) -> b.ptsUs > a.ptsUs })
+        test.ks_test_decode_reset()
+        for (f in r.frames) assertEquals(0, test.ks_test_decode(f.bytes, f.bytes.size))
         s.close()
         assertTrue(r.awaitEnd())
+        return r.frames.size to rate
+    }
+
+    @Test fun sixtyPicturesASecond() {
+        if (!mac) return
+        val (out, _) = fourSeconds("a page with a moving bar") { it }
+        assertTrue(out >= 228, "only $out of 240 pictures came out")
+    }
+
+    @Test fun staysNearTheBitRateWithTheHardestPicture() {
+        if (!mac) return
+        val (_, rate) = fourSeconds("noise") { -1 - it }
+        assertTrue(rate < 12, "$rate Mbit/s")
     }
 
     @Test fun startsAndStops50TimesInTheSameMemory() {
