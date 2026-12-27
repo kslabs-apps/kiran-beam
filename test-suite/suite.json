@@ -1,0 +1,6 @@
+{
+  "app": "kiran-beam",
+  "devices": ["mac", "windows"],
+  "maxDeviceSeconds": 1200,
+  "maxTotalSeconds": 1800
+}

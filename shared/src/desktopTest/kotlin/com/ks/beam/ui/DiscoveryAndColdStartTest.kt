@@ -33,6 +33,7 @@ class DiscoveryAndColdStartTest {
         throw AssertionError("not in $ms ms: $what")
     }
 
+    // issue: BM-016
     @Test fun macWindowFocusRetriesImmediatelyAfterLocalNetworkIsGranted() {
         FakeRenderer().use { tv ->
         var allowed = false
@@ -74,6 +75,7 @@ class DiscoveryAndColdStartTest {
         }
     }
 
+    // issue: BM-017
     @Test fun tvReceiverRetryRecoversWhenLanAppearsAfterColdStart() {
         val states = CopyOnWriteArrayList<Boolean>()
         val attempts = AtomicInteger(0)

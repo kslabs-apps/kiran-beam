@@ -1,0 +1,11 @@
+{
+  "id": "01-tests",
+  "title": "All desktop tests: casting, live screen, pairing, signed updates, and the platform's own tests",
+  "devices": ["mac", "windows"],
+  "run": "test-suite/run-tests.sh",
+  "expect": [":shared:desktopTest and the platform's :test succeed on the tested commit"],
+  "seconds": 540,
+  "level": "core",
+  "paths": [],
+  "from": "Spec 19 (D85), Kiran Beam 1.9.0"
+}
