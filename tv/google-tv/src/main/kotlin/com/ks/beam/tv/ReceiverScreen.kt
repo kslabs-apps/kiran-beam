@@ -157,7 +157,7 @@ private fun Ready(
     onShowPin: () -> Unit = {},
     onForgetDevice: (String) -> Unit = {},
 ) {
-    Box(Modifier.fillMaxSize().padding(48.dp)) {
+    Box(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = if (hasLive && !canShowOverApps) 24.dp else 32.dp)) {
         val focus = remember { FocusRequester() }
         Row(Modifier.align(Alignment.TopEnd)) {
             updates?.let { UpdatesButton(it) }
@@ -172,45 +172,50 @@ private fun Ready(
             // Every TV size lays out 960 x 540 dp; keep banner compact when pairing controls,
             // overlay hint, or update notice are shown so nothing clips in English or Hindi.
             val notice = updates?.let { updateNoticeShown(it) } == true
+            val extraTight = !canShowOverApps && hasLive
             val compact = !canShowOverApps || notice || hasLive
             if (canShowOverApps || !notice) {
                 Image(
                     painterResource(R.drawable.tv_banner), contentDescription = null,
-                    modifier = if (compact) Modifier.size(192.dp, 108.dp) else Modifier.size(300.dp, 168.dp),
+                    modifier = when {
+                        extraTight -> Modifier.size(136.dp, 76.dp)
+                        compact -> Modifier.size(180.dp, 101.dp)
+                        else -> Modifier.size(280.dp, 158.dp)
+                    },
                 )
-                Spacer(Modifier.height(if (compact) 14.dp else 28.dp))
+                Spacer(Modifier.height(if (extraTight) 8.dp else if (compact) 14.dp else 24.dp))
             }
-            Text(stringResource(Res.string.receiver_ready), color = Color.White, fontSize = if (compact) 38.sp else 44.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
+            Text(stringResource(Res.string.receiver_ready), color = Color.White, fontSize = if (extraTight) 32.sp else if (compact) 38.sp else 44.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(if (extraTight) 4.dp else if (compact) 8.dp else 14.dp))
             Text(
                 if (online) stringResource(Res.string.receiver_how_to, name) else stringResource(Res.string.receiver_no_network),
-                color = Color(0xFFC9C6D6), fontSize = if (compact) 20.sp else 23.sp, lineHeight = if (compact) 28.sp else 32.sp, textAlign = TextAlign.Center,
+                color = Color(0xFFC9C6D6), fontSize = if (extraTight) 17.sp else if (compact) 20.sp else 23.sp, lineHeight = if (extraTight) 23.sp else if (compact) 28.sp else 32.sp, textAlign = TextAlign.Center,
             )
             if (online && hasLive) {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(if (extraTight) 8.dp else 14.dp))
                 if (liveCode != null) {
                     val grouped = if (liveCode.length == 6) "${liveCode.substring(0, 3)} ${liveCode.substring(3)}" else liveCode
                     Column(
                         modifier = Modifier
                             .background(Color(0xFF1A1924), RoundedCornerShape(16.dp))
                             .border(1.dp, Color(0xFF322F45), RoundedCornerShape(16.dp))
-                            .padding(horizontal = 28.dp, vertical = 12.dp),
+                            .padding(horizontal = if (extraTight) 24.dp else 28.dp, vertical = if (extraTight) 8.dp else 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
                             stringResource(Res.string.live_code, grouped),
                             color = Color.White,
-                            fontSize = 26.sp,
+                            fontSize = if (extraTight) 23.sp else 26.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 2.sp,
                             textAlign = TextAlign.Center,
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(if (extraTight) 2.dp else 4.dp))
                         Text(
                             stringResource(Res.string.live_code_pair_hint),
                             color = Color(0xFFB4B0C6),
-                            fontSize = 15.sp,
-                            lineHeight = 22.sp,
+                            fontSize = if (extraTight) 14.sp else 15.sp,
+                            lineHeight = if (extraTight) 20.sp else 22.sp,
                             textAlign = TextAlign.Center,
                         )
                     }
@@ -267,22 +272,22 @@ private fun Ready(
             // Without "Display over other apps" a cast cannot come forward while another app is on
             // screen (Android blocks it); a video then waits, paused, until KS Beam is opened.
             if (!canShowOverApps) {
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(if (extraTight) 10.dp else 20.dp))
                 Text(
                     stringResource(Res.string.receiver_over_apps),
-                    color = Color(0xFFC9C6D6), fontSize = 20.sp, textAlign = TextAlign.Center,
+                    color = Color(0xFFC9C6D6), fontSize = if (extraTight) 16.sp else 20.sp, lineHeight = if (extraTight) 22.sp else 28.sp, textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(if (extraTight) 8.dp else 12.dp))
                 var focused by remember { mutableStateOf(false) }
                 Button(
                     onClick = onAllowOverApps,
                     // A clear focus ring for the remote (Google TV guidelines).
-                    modifier = Modifier.heightIn(min = 56.dp).onFocusChanged { focused = it.isFocused }
+                    modifier = Modifier.heightIn(min = if (extraTight) 44.dp else 56.dp).onFocusChanged { focused = it.isFocused }
                         .border(3.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(50)),
-                    contentPadding = PaddingValues(horizontal = 32.dp, vertical = 12.dp),
+                    contentPadding = PaddingValues(horizontal = 28.dp, vertical = if (extraTight) 6.dp else 12.dp),
                 ) {
                     // The button style's 20 sp line clips Devanagari at this size.
-                    Text(stringResource(Res.string.receiver_over_apps_allow), fontSize = 20.sp, lineHeight = 30.sp)
+                    Text(stringResource(Res.string.receiver_over_apps_allow), fontSize = if (extraTight) 17.sp else 20.sp, lineHeight = if (extraTight) 24.sp else 30.sp)
                 }
             }
             // The remote reaches its buttons with down.
