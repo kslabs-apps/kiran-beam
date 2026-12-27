@@ -47,6 +47,8 @@
   "live.secondHint": "Extra space: move windows there and work",
   "live.secondTooLate": "Not here: the picture is about 3 seconds late, too late to work on. It needs Kiran Beam on the TV.",
   "live.secondNotHere": "This computer can't add a second screen.",
+  "live.secondBySystem": "Windows connects the TV itself, without Kiran Beam on the TV. First open screen sharing on the TV (often an app called Screen share or Miracast) and start it there. Then press the button, choose the TV, and choose Extend. To stop, press Disconnect in the same place.",
+  "live.secondConnect": "Connect the TV",
   "live.app": "App to show",
   "live.chooseApp": "Choose an app",
   "live.appsLater": "You choose the app after you allow Screen Recording. Press Start.",

@@ -3,7 +3,7 @@ package com.ks.beam.mac.live
 import com.ks.beam.core.live.LiveArea
 import com.ks.beam.core.live.LiveCapture
 import com.ks.beam.core.live.LiveWhat
-import com.ks.beam.mac.MacScreenSource
+import com.ks.beam.desktop.live.NativeScreenSource
 import java.awt.EventQueue
 import java.awt.Font
 import java.awt.GraphicsEnvironment
@@ -19,7 +19,7 @@ import kotlin.system.exitProcess
 fun main(args: Array<String>) {
     val folder = File(args[0]).apply { mkdirs() }
     val mode = args.getOrNull(1) ?: "help"
-    val source = MacScreenSource()
+    val source = NativeScreenSource()
     if (mode == "ask") { source.askPermission(); println("Answer macOS's question, then start again."); exitProcess(0) }
     if (!source.permitted()) {
         println("Screen Recording is not allowed for the app this runs in. 'live-try.sh ask' opens macOS's question.")
@@ -43,7 +43,7 @@ fun main(args: Array<String>) {
     exitProcess(0)
 }
 
-private fun own(source: MacScreenSource, folder: File) {
+private fun own(source: NativeScreenSource, folder: File) {
     lateinit var frame: JFrame
     var closing = false
     EventQueue.invokeAndWait {
@@ -73,7 +73,7 @@ private fun own(source: MacScreenSource, folder: File) {
 }
 
 /** Captures for [seconds]; [every] runs ten times a second. Then the numbers, and the first and last picture. */
-private fun run(source: MacScreenSource, folder: File, what: LiveWhat, seconds: Int, every: (LiveCapture, Int) -> Unit = { _, _ -> }) {
+private fun run(source: NativeScreenSource, folder: File, what: LiveWhat, seconds: Int, every: (LiveCapture, Int) -> Unit = { _, _ -> }) {
     val r = Recorder()
     val began = System.nanoTime()
     val capture = source.start(what, r)

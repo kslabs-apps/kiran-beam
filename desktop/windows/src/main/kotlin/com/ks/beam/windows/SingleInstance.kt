@@ -15,7 +15,7 @@ import java.util.prefs.Preferences
  * user's own settings, so only this user's processes can hand files over, and only to cast them.
  */
 internal object SingleInstance {
-    private val prefs = Preferences.userRoot().node("com/ks/beam/instance")
+    private val prefs = Preferences.userRoot().node(System.getProperty("ks.beam.instance") ?: "com/ks/beam/instance") // a DEV app has its own
 
     /** True when a running copy took [files] (and came to the front); false when this is the first. */
     fun handOver(files: List<File>): Boolean {

@@ -53,7 +53,7 @@ The same frames as an MPEG transport stream (PAT, PMT, PCR, PTS; no sound yet), 
 
 ## 5. Choosing what to show (Mac)
 
-`LiveState` (state), `LivePanel` (interface), `LiveScreens` (what a platform adds; null hides the entry, as on Windows), `MacLiveScreens` and `KsOutline.m` on the Mac.
+`LiveState` (state), `LivePanel` (interface), `LiveScreens` (what a platform adds; null hides the entry), `MacLiveScreens` and `KsOutline.m` on the Mac.
 
 - "Show on the TV" opens for the chosen TV: one app, part of the screen, whole screen, second screen. The last only with `canAddScreen()` and the quick way; otherwise its card says why not.
 - Nothing of the native library loads before the entry is opened. Screen Recording is asked only after Start and a sentence that says why; after "Don't Allow" the entry shows where to allow it, and files can still be cast.
@@ -70,6 +70,28 @@ The same frames as an MPEG transport stream (PAT, PMT, PCR, PTS; no sound yet), 
 - `PhoneCapture`: a `MediaProjection` draws into the phone's H.264 encoder; at most 1920 x 1080 in the screen's shape. When the phone turns, a new encoder and format follow. The virtual display gets its new surface **before** `resize`, or Android keeps the old size and the picture is tiny.
 - `LiveService` (foreground, `mediaProjection`) has the notification with the stop button. The projection and the service end with the showing, also after a wrong code or when the TV does not answer.
 - With one app shared, the TV is black while another app is in front. The display stays on (dimmed): Android 15 ends the sharing when the phone locks.
+
+### On Windows
+
+`WindowsLiveScreens.kt` and `desktop/windows/src/main/native` (`kslive.dll`, the same C functions as the Mac's library, so `NativeScreenSource` and `NativeLiveScreens` in `shared/src/desktopMain` serve both). Built by the Gradle task `liveLibrary` through `build.cmd` with Visual Studio's C++ build tools, on Windows only.
+
+- Windows.Graphics.Capture reads the window or display; the graphics chip cuts, scales and turns it into NV12; Media Foundation encodes it (the chip's encoder, else Windows' own in software). No permission is asked. Places are in real pixels.
+- `KsOutline.cpp` draws the orange outline, the movable frame and the stop button. These and Kiran Beam's own windows are left out of every capture (`WDA_EXCLUDEFROMCAPTURE`), so they are missing in screenshots too.
+- Windows does not always say that a captured window was closed: the library looks itself, every 0.4 s.
+- **Second screen:** Windows' own wireless display (Win+K, Miracast) to the TV's built-in receiver (`LiveScreens.connectSecondScreen`, `SecondScreen.BySystem`). An own screen would need a signed display driver. Tried on the Lumio TV: its Screen share app > Windows > Start casting, then Extend.
+
+### Tried on a real Google TV, 2026-12-27
+
+| From | What | Pictures/s | Arrived to shown |
+|---|---|---|---|
+| Mac | one app, part, whole | 33 to 46 | 27 to 30 ms |
+| Mac | second screen, 1920 x 1080 | with what changes | 29 ms |
+| Windows 11 laptop | one app | 50 | 28 ms |
+| Windows 11 laptop | part, whole (1920 x 1080) | shown, not measured | |
+| Windows 11 laptop | second screen by Windows | shown, not measured | |
+| Phone emulator | entire screen, one app, turned | with what changes | 28 ms |
+
+A phone has no second screen: Android lets no app add one for other apps.
 
 ## 6. DEV apps
 

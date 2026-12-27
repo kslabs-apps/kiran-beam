@@ -2,10 +2,10 @@ package com.ks.beam.mac.live
 
 import com.ks.beam.core.live.LiveEnd
 import com.ks.beam.core.live.LiveWindow
-import com.ks.beam.mac.KsLive
-import com.ks.beam.mac.LiveSessions
-import com.ks.beam.mac.MacScreenSource
-import com.ks.beam.mac.parseWindows
+import com.ks.beam.desktop.live.KsLive
+import com.ks.beam.desktop.live.LiveSessions
+import com.ks.beam.desktop.live.NativeScreenSource
+import com.ks.beam.desktop.live.parseWindows
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -163,8 +163,8 @@ class MacScreenSourceTest {
         if (!mac) return
         assertEquals(0, test.ks_test_screen_available("CGVirtualDisplayThatIsGone"))
         assertEquals(0, test.ks_test_screen_available("NSObject"), "a class without our methods must not count")
-        assertEquals(test.ks_test_screen_available("CGVirtualDisplay") == 1, MacScreenSource().canAddScreen())
-        println("this Mac can add a screen: ${MacScreenSource().canAddScreen()}")
+        assertEquals(test.ks_test_screen_available("CGVirtualDisplay") == 1, NativeScreenSource().canAddScreen())
+        println("this Mac can add a screen: ${NativeScreenSource().canAddScreen()}")
     }
 
     @Test fun fitsThePictureIntoFullHd() {

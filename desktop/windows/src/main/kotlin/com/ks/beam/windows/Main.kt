@@ -30,6 +30,7 @@ fun main(args: Array<String>) {
             keepAwake = { keepAwake() },
             networkHelp = NetworkHelp.WindowsFirewall,
             onWindow = ::useDarkTitleBar,
+            live = WindowsLiveScreens(),
             extraKeys = { event, state ->
                 if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.O) {
                     state.chooseFileAndCast(); true

@@ -2,8 +2,8 @@ package com.ks.beam.mac.live
 
 import com.ks.beam.core.live.LiveArea
 import com.ks.beam.core.live.LiveWhat
-import com.ks.beam.mac.KsLive
-import com.ks.beam.mac.Outlines
+import com.ks.beam.desktop.live.KsLive
+import com.ks.beam.desktop.live.Outlines
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test

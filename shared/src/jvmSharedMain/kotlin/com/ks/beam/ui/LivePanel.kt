@@ -110,6 +110,8 @@ import com.ks.beam.resources.live_screen
 import com.ks.beam.resources.live_screen_number
 import com.ks.beam.resources.live_second
 import com.ks.beam.resources.live_second_hint
+import com.ks.beam.resources.live_second_by_system
+import com.ks.beam.resources.live_second_connect
 import com.ks.beam.resources.live_second_not_here
 import com.ks.beam.resources.live_second_too_late
 import com.ks.beam.resources.live_showing
@@ -146,7 +148,7 @@ internal fun ColumnScope.LivePanel(state: LiveState) {
     }
     Spacer(Modifier.height(8.dp))
     when (state.phase) {
-        LivePhase.Choosing -> MainButton(stringResource(Res.string.live_start), state.canStart, state::start)
+        LivePhase.Choosing -> MainButton(stringResource(if (state.bySystem) Res.string.live_second_connect else Res.string.live_start), state.canStart, state::start)
         LivePhase.Permission -> {
             MainButton(stringResource(Res.string.live_continue), onClick = state::askPermission)
             TextButton(state::leavePermission, Modifier.fillMaxWidth()) { Text(stringResource(Res.string.live_not_now)) }
@@ -214,7 +216,7 @@ private fun ColumnScope.Choices(state: LiveState, tv: String) {
     if (state.choice == LiveChoice.Window) Apps(state)
     if (state.displays.size > 1 && (state.choice == LiveChoice.Part || state.choice == LiveChoice.Whole)) Screens(state)
     if (state.choice == LiveChoice.Part) Frame(state)
-    Text(stringResource(if (state.phone) Res.string.live_phone_asks else about(state.choice)))
+    Text(stringResource(if (state.phone) Res.string.live_phone_asks else if (state.bySystem) Res.string.live_second_by_system else about(state.choice)))
     if (state.needsCode) {
         Spacer(Modifier.height(16.dp))
         OutlinedTextField(
@@ -231,7 +233,7 @@ private fun ColumnScope.Choices(state: LiveState, tv: String) {
 
 @Composable
 private fun ChoiceCard(state: LiveState, choice: LiveChoice, modifier: Modifier) {
-    val offered = choice != LiveChoice.SecondScreen || state.second == SecondScreen.Offered
+    val offered = choice != LiveChoice.SecondScreen || state.second == SecondScreen.Offered || state.second == SecondScreen.BySystem
     val chosen = state.choice == choice
     val hint = when (choice) {
         LiveChoice.Window -> Res.string.live_one_app_hint

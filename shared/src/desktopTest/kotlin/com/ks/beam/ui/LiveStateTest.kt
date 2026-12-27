@@ -342,6 +342,24 @@ class LiveStateTest {
         }
     }
 
+    @Test fun aSecondScreenBySystemOnlyOpensItsPanel() = Tv().use { tv ->
+        var opened = 0
+        val screens = FakeScreens(addsScreen = false, connectSecondScreen = { opened++ })
+        withLive(screens) { state ->
+            state.openFor(tv.renderer())
+            assertEquals(SecondScreen.BySystem, on { state.second })
+            assertTrue(on { state.needsCode })
+            on { state.choose(LiveChoice.SecondScreen) }
+            assertFalse(on { state.needsCode }, "the system asks for no code of ours")
+            assertTrue(on { state.canStart })
+            on { state.start() }
+            assertEquals(1, opened)
+            assertEquals(LivePhase.Choosing, on { state.phase })
+            assertFalse("start" in screens.calls)
+            screens.assertFree()
+        }
+    }
+
     @Test fun anotherScreenIsChosen() = Tv().use { tv ->
         val screens = FakeScreens(screens = listOf(1L, 2L))
         withLive(screens) { state ->

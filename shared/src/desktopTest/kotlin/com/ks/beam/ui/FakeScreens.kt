@@ -20,6 +20,7 @@ class FakeScreens(
     override val choices: List<LiveChoice> = LiveChoice.entries,
     /** The user's answer to the system's question before a phone's screen is shared. */
     @Volatile var shares: Boolean = true,
+    override val connectSecondScreen: (() -> Unit)? = null,
 ) : LiveScreens {
     /** Everything that was asked of the computer, in order. */
     val calls = CopyOnWriteArrayList<String>()

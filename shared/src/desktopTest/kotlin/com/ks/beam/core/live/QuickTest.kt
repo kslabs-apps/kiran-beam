@@ -160,9 +160,12 @@ class QuickTest {
     }
 
     @Test fun nothingListensThere() {
-        val free = ServerSocket(0).use { it.localPort }
-        Pair(Screen(), port = { free }).use { p ->
-            waitFor("the end") { p.ends.toList() == listOf(LiveResult.NoConnection) }
+        // Held but never listening: a port that was only given back can be somebody else's by now.
+        java.net.Socket().use { held ->
+            held.bind(InetSocketAddress(loopback, 0))
+            Pair(Screen(), port = { held.localPort }).use { p ->
+                waitFor("the end") { p.ends.toList() == listOf(LiveResult.NoConnection) }
+            }
         }
     }
 

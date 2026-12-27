@@ -3,7 +3,7 @@ package com.ks.beam.mac.live
 import com.ks.beam.core.live.LiveEnd
 import com.ks.beam.core.live.LiveFormat
 import com.ks.beam.core.live.LiveSink
-import com.ks.beam.mac.KsLive
+import com.ks.beam.desktop.live.KsLive
 import com.sun.jna.Library
 import com.sun.jna.Native
 import java.util.concurrent.CopyOnWriteArrayList

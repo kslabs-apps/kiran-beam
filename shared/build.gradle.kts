@@ -65,7 +65,10 @@ kotlin {
         }
         val desktopMain by getting {
             dependsOn(jvmSharedMain)
-            dependencies { implementation(libs.kotlinx.coroutines.swing) }
+            dependencies {
+                implementation(libs.kotlinx.coroutines.swing)
+                implementation(libs.jna) // the screen capture of "Show on the TV"
+            }
         }
         val desktopTest by getting {
             dependencies {

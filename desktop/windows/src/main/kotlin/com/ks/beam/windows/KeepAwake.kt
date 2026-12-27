@@ -6,14 +6,14 @@ import java.util.concurrent.CountDownLatch
 
 /**
  * Keeps Windows from sleeping while a cast runs: the TV reads the file from this PC, so sleep would
- * stop the film (specs/plan-per-platform.md, step 2). The display may still turn off.
+ * stop the film (specs/plan-per-platform.md, step 2). The display may still turn off, except with [display]: a dark screen would be dark on the TV too.
  * SetThreadExecutionState through JNA. Its effect belongs to the calling thread, so one thread sets
  * it, waits for the cast to end and clears it.
  */
-internal fun keepAwake(): AutoCloseable {
+internal fun keepAwake(display: Boolean = false): AutoCloseable {
     val done = CountDownLatch(1)
     val thread = Thread({
-        val set = runCatching { Kernel32.lib.SetThreadExecutionState(ES_CONTINUOUS or ES_SYSTEM_REQUIRED) }.getOrDefault(0)
+        val set = runCatching { Kernel32.lib.SetThreadExecutionState(ES_CONTINUOUS or ES_SYSTEM_REQUIRED or if (display) ES_DISPLAY_REQUIRED else 0) }.getOrDefault(0)
         try {
             done.await()
         } finally {
@@ -25,6 +25,7 @@ internal fun keepAwake(): AutoCloseable {
 
 private const val ES_CONTINUOUS = 0x80000000.toInt()
 private const val ES_SYSTEM_REQUIRED = 0x00000001
+private const val ES_DISPLAY_REQUIRED = 0x00000002
 
 @Suppress("FunctionName")
 private interface Kernel32 : Library {

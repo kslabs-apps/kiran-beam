@@ -1,4 +1,4 @@
-package com.ks.beam.mac
+package com.ks.beam.desktop.live
 
 import com.ks.beam.core.live.LiveArea
 import com.ks.beam.core.live.LiveCapture
@@ -18,19 +18,20 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * "Show on the TV" on macOS: a window, a part of a display, a whole display or an added second screen as
- * H.264 (KS-Suite spec 49). The work is in the app's own native library (`src/main/native`):
- * ScreenCaptureKit and VideoToolbox. The library is loaded on the first call here, never at app start.
+ * "Show on the TV" on macOS and Windows: a window, a part of a display, a whole display or an added second screen as
+ * H.264 (KS-Suite spec 49). The work is in the app's own native library, with the same functions on both:
+ * ScreenCaptureKit and VideoToolbox in `desktop/mac/src/main/native`, Windows.Graphics.Capture and Media
+ * Foundation in `desktop/windows/src/main/native`. The library is loaded on the first call here, never at app start.
  *
- * - [LiveArea] is in points from the display's top left corner; what lies outside is pushed inside.
+ * - [LiveArea] is in points (on Windows real pixels) from the display's top left corner; what lies outside is pushed inside.
  * - The picture has the shape of what is shown, at most 1920 x 1080; the TV adds the black bars. A new
  *   size (a resized window) is told by a new [LiveSink.format].
  * - `sps` and `pps` are without a start code. Every keyframe also carries both in front, in Annex B.
- * - `ptsUs` is the Mac's uptime clock in microseconds, the clock of `System.nanoTime()`.
+ * - `ptsUs` is the computer's uptime clock in microseconds, the clock of `System.nanoTime()`.
  * - The sink is called on a native thread, one call at a time, and [LiveSink.ended] exactly once, last.
- * - The second screen is always 1920 x 1080 at 60 Hz, and goes when the capture ends or the app quits.
+ * - The second screen (the Mac's only) is always 1920 x 1080 at 60 Hz, and goes when the capture ends or the app quits.
  */
-class MacScreenSource : ScreenSource {
+class NativeScreenSource : ScreenSource {
     override fun permitted(): Boolean = native?.ks_live_permitted() == 1
 
     /** macOS asks once, and the answer counts only after the app was started again. */
@@ -67,18 +68,18 @@ class MacScreenSource : ScreenSource {
         return LiveSessions.start(lib, what, sink)
     }
 
-    internal companion object {
+    companion object {
         val native: KsLive? by lazy { runCatching { KsLive.load() }.getOrNull() }
     }
 }
 
-internal fun parseWindows(text: String): List<LiveWindow> = text.lineSequence().mapNotNull { line ->
+fun parseWindows(text: String): List<LiveWindow> = text.lineSequence().mapNotNull { line ->
     val (id, app, title) = line.split('\t', limit = 3).takeIf { it.size == 3 } ?: return@mapNotNull null
     id.toLongOrNull()?.let { LiveWindow(it, app, title) }
 }.toList()
 
 /** The running captures. The native side knows them by number, so a late call can never reach a freed object. */
-internal object LiveSessions {
+object LiveSessions {
     const val WINDOW = 0
     const val PART = 1
     const val WHOLE = 2
@@ -132,9 +133,9 @@ internal object LiveSessions {
     }
 }
 
-/** `libkslive.dylib`, built by the Gradle task `liveLibrary` into the app's resources folder. */
+/** `libkslive.dylib` or `kslive.dll`, built by the Gradle task `liveLibrary` into the app's resources folder. */
 @Suppress("FunctionName")
-internal interface KsLive : Library {
+interface KsLive : Library {
     fun ks_live_permitted(): Int
     fun ks_live_ask_permission()
     fun ks_live_can_add_screen(): Int
@@ -174,8 +175,8 @@ internal interface KsLive : Library {
     }
 
     companion object {
-        /** Compose's packaging puts the resources folder in this property, in the app and in `:desktop:mac:run`. */
-        fun path(): String = File(System.getProperty("compose.application.resources.dir") ?: error("no resources folder"), "libkslive.dylib").path
+        /** Compose's packaging puts the resources folder in this property, in the app and in the `run` task. */
+        fun path(): String = File(System.getProperty("compose.application.resources.dir") ?: error("no resources folder"), if (System.getProperty("os.name").startsWith("Windows")) "kslive.dll" else "libkslive.dylib").path
         fun load(): KsLive = Native.load(path(), KsLive::class.java)
     }
 }

@@ -20,6 +20,9 @@ import kotlinx.coroutines.withContext
 
 /** What a platform adds so that its screen can be shown on the TV (specs/live.md, section 5). */
 interface LiveScreens {
+    /** Opens the system's own panel that makes a TV a second screen (Windows' wireless display); null where there is none. */
+    val connectSecondScreen: (() -> Unit)? get() = null
+
     /** What can be chosen here. A phone has one: Android itself asks whether one app or everything is shared. */
     val choices: List<LiveChoice> get() = LiveChoice.entries
     /** The interface's words for what the platform shows itself (the phone's notification). */
@@ -60,7 +63,7 @@ enum class LivePhase {
 }
 
 /** Whether a second screen can be had with this TV. */
-enum class SecondScreen { Offered, TooLate, NotOnThisComputer }
+enum class SecondScreen { Offered, /** The system connects the TV itself. */ BySystem, TooLate, NotOnThisComputer }
 
 /**
  * "Show on the TV": what the user chose, and the one showing that runs. Read and called on the
@@ -112,16 +115,18 @@ class LiveState(
     }
 
     val busy: Boolean get() = phase == LivePhase.Starting || phase == LivePhase.Showing
-    val needsCode: Boolean get() = way == LiveWay.Quick
+    val needsCode: Boolean get() = way == LiveWay.Quick && !bySystem
+    /** The choice is a second screen that the system connects: Start only opens its own panel. */
+    val bySystem: Boolean get() = choice == LiveChoice.SecondScreen && second == SecondScreen.BySystem
     val canStart: Boolean
         get() = phase == LivePhase.Choosing && (way == LiveWay.Quick || way == LiveWay.Slow) &&
             // Without the permission Start explains that first, whatever else is still to be filled in.
-            (permitted == false || permitted == true && complete)
+            (bySystem || permitted == false || permitted == true && complete)
     private val complete: Boolean
         get() = (!needsCode || code.length == CODE_DIGITS) && when (choice) {
             LiveChoice.Window -> window != null
             LiveChoice.Part, LiveChoice.Whole -> display != null
-            LiveChoice.SecondScreen -> second == SecondScreen.Offered
+            LiveChoice.SecondScreen -> second == SecondScreen.Offered || bySystem
         }
 
     private var cast: LiveCast? = null
@@ -157,7 +162,7 @@ class LiveState(
             }
             if (mine != turn) return@launch
             way = asked
-            second = if (!can) SecondScreen.NotOnThisComputer else if (asked == LiveWay.Quick) SecondScreen.Offered else SecondScreen.TooLate
+            second = if (screens.connectSecondScreen != null) SecondScreen.BySystem else if (!can) SecondScreen.NotOnThisComputer else if (asked == LiveWay.Quick) SecondScreen.Offered else SecondScreen.TooLate
         }
     }
 
@@ -171,7 +176,7 @@ class LiveState(
     }
 
     fun choose(to: LiveChoice) {
-        if (busy || (to == LiveChoice.SecondScreen && second != SecondScreen.Offered)) return
+        if (busy || (to == LiveChoice.SecondScreen && second != SecondScreen.Offered && second != SecondScreen.BySystem)) return
         choice = to
         result = null
         if (to == LiveChoice.Part) showFrame() else hideOutline()
@@ -216,6 +221,7 @@ class LiveState(
     }
 
     fun start() {
+        if (bySystem) { if (canStart) screens.connectSecondScreen?.invoke(); return }
         if (!canStart) return
         val mine = ++turn
         result = null
