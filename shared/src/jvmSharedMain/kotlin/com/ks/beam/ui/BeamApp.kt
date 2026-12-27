@@ -195,7 +195,7 @@ fun BeamState.handleKey(event: KeyEvent): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
     if (event.isCtrlPressed || event.isMetaPressed || event.isAltPressed) return false
     if (live?.busy == true && event.key == Key.Escape) { live.stop(); return true }
-    if (cast == null) return false
+    if (cast == null || live?.tv != null) return false // in "Show on the TV" the arrows move the frame
     when (event.key) {
         Key.Spacebar -> togglePlay()
         Key.DirectionLeft -> seekBy(-10)

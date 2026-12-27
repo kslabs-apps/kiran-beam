@@ -51,7 +51,31 @@ The same frames as an MPEG transport stream (PAT, PMT, PCR, PTS; no sound yet), 
 - Back, the remote's Stop or leaving the app ends it at both ends. A live screen and a cast never play together: the newer one ends the other.
 - DEV logs hold numbers only: `live shown <ms>` for each frame (received to shown) and a line with the median every 300 frames.
 
+## 5. Choosing what to show (Mac)
+
+`LiveState` (state), `LivePanel` (interface), `LiveScreens` (what a platform adds; null hides the entry, as on Windows and the phone), `MacLiveScreens` and `KsOutline.m` on the Mac.
+
+- "Show on the TV" opens for the chosen TV: one app, part of the screen, whole screen, second screen. The last only with `canAddScreen()` and the quick way; otherwise its card says why not.
+- Nothing of the native library loads before the entry is opened. Screen Recording is asked only after Start and a sentence that says why; after "Don't Allow" the entry shows where to allow it, and files can still be cast.
+- **The orange outline** is made of four thin windows, so nothing lies over the inside. Around a window and a whole screen it lets clicks through; around a part it is dashed, is dragged by its edge and resized by its handles (keyboard: the arrow keys in the entry's frame box). It shows before Start only for a part. It belongs to Kiran Beam, and the capture leaves the whole app out, so it is never in the picture.
+- **Stopping:** the orange button that stays on screen, an item in the system's menu bar, ⌘. and Esc in Kiran Beam, and the entry itself. The computer and its display stay awake while something is shown.
+- A cast and a showing never both run: each waits until the other has told its TV to stop.
+- Every `LiveResult` has its own sentence (`liveSentence`).
+- The code field belongs to the quick way, so a release has neither.
+
+## 6. DEV apps
+
+`-PksVariant=dev` gives "Kiran Beam DEV", `com.ks.beam.dev`, with its own settings, beside the released apps; a DEV TV adds "(DEV)" to its name. The DEV Mac app has no updater. Release tasks refuse the switch.
+
+```bash
+./gradlew :desktop:mac:createDistributable :tv:google-tv:assembleDebug -PksVariant=dev
+```
+
+The DEV Mac app is signed ad hoc: after each new build macOS asks for Screen Recording again.
+
 ## Tests
+
+`LiveStateTest` (every choice and end, made-up screen, TVs on loopback), `LivePanelTest` (names, keyboard; `KS_BEAM_SHOTS=<folder>` writes pictures) and `OutlineTest` (places, and the real windows kept off the screen).
 
 `QuickTest`, `LiveTsTest` (every packet) and, by hand, `EmulatorLiveTest`, with a made-up H.264 picture (`TestPattern`). Google TV emulator, Android 14 on a Mac, 1280 x 720, 2026-12-27, received to shown:
 
