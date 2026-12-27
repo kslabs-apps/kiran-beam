@@ -19,7 +19,7 @@ fun tvName(context: Context): String =
  * Starts the receiver on the TV's network address with a Wi-Fi multicast lock (specs/receiver.md).
  * Returns null when the TV has no network address. Blocking: call it off the main thread.
  */
-fun startReceiver(context: Context, name: String, target: PlaybackTarget): AutoCloseable? {
+fun startReceiver(context: Context, name: String, target: PlaybackTarget, livePort: Int? = null): AutoCloseable? {
     val address = SsdpDiscovery.lanAddresses().firstOrNull() ?: return null
     val prefs = context.getSharedPreferences("receiver", Context.MODE_PRIVATE)
     // A stable UDN, so senders see the same device after a restart.
@@ -27,13 +27,13 @@ fun startReceiver(context: Context, name: String, target: PlaybackTarget): AutoC
     val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
     val lock = wifi.createMulticastLock("ks-beam-receiver").apply { setReferenceCounted(false); acquire() }
     val receiver = try {
-        Receiver(name, id, target, address)
+        Receiver(name, id, target, address, livePort = livePort)
     } catch (e: Exception) {
         lock.release()
         Log.w("KSBeam", "receiver did not start", e)
         return null
     }
-    Log.i("KSBeam", "receiver ready at ${receiver.server.location}")
+    Log.i("KSBeam", "receiver ready at ${receiver.server.location}${livePort?.let { ", live port $it" }.orEmpty()}")
     return AutoCloseable {
         receiver.close()
         if (lock.isHeld) lock.release()

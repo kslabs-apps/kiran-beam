@@ -28,7 +28,12 @@ sealed interface NowShowing {
  * Create it on the main thread.
  */
 @OptIn(UnstableApi::class) // the frame-rate strategy
-class ExoTarget(context: Context, private val onShow: (NowShowing?) -> Unit) : PlaybackTarget {
+class ExoTarget(
+    context: Context,
+    /** Something new is about to load: a live screen makes room first. */
+    private val onLoad: () -> Unit = {},
+    private val onShow: (NowShowing?) -> Unit,
+) : PlaybackTarget {
     private val main = Handler(Looper.getMainLooper())
     val player: ExoPlayer = ExoPlayer.Builder(context)
         // A film or song for the TV: audio focus (pauses for the Assistant or another app), and
@@ -95,6 +100,7 @@ class ExoTarget(context: Context, private val onShow: (NowShowing?) -> Unit) : P
         cachedPosition = 0
         cachedDuration = 0
         onMain {
+            onLoad()
             cachedFailed = false
             this.title = title
             if (mimeType?.startsWith("image/") == true) {

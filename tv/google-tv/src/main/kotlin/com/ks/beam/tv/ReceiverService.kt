@@ -36,7 +36,7 @@ class ReceiverService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val t = ExoTarget(this) { now ->
+        val t = ExoTarget(this, onLoad = { live?.stop() }) { now ->
             showing = now
             if (now != null && !visible) bringToFront()
         }
@@ -52,10 +52,15 @@ class ReceiverService : Service() {
                 }
             }
         })
+        // Only DEV builds so far (LiveView.create): the pairing of a release is not there yet.
+        live = LiveView.create(this) {
+            t.stop() // never both
+            if (!visible) bringToFront()
+        }
         session = MediaSession.Builder(this, t.player).setSessionActivity(openActivity()).build()
         goForeground()
         Thread({
-            val started = startReceiver(this, tvName(this), t)
+            val started = startReceiver(this, tvName(this), t, live?.port)
             if (stopped) started?.close() else {
                 receiver = started
                 Handler(Looper.getMainLooper()).post { online = started != null }
@@ -75,6 +80,8 @@ class ReceiverService : Service() {
         running = null
         receiver?.let { r -> Thread { r.close() }.start() }
         receiver = null
+        live?.close()
+        live = null
         session?.release()
         target?.release()
         target = null
@@ -121,6 +128,9 @@ class ReceiverService : Service() {
 
         /** The player, while the service runs; read by the activity on the main thread. */
         var target by mutableStateOf<ExoTarget?>(null)
+            private set
+        /** Live screens from a computer or phone (specs/live.md); null in a build that takes none. */
+        var live by mutableStateOf<LiveView?>(null)
             private set
         /** What the TV shows: the ready screen (null), a video or song, a photo, or why it can't play. */
         var showing by mutableStateOf<NowShowing?>(null)

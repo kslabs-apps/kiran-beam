@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.os.Build
 import android.view.KeyEvent
+import android.view.SurfaceView
 import android.view.WindowManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.media3.ui.DefaultTimeBar
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -59,6 +61,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.PlayerView
 import com.ks.beam.resources.Res
+import com.ks.beam.resources.live_code
+import com.ks.beam.resources.live_from
+import com.ks.beam.resources.live_lost
 import com.ks.beam.resources.receiver_back_hint
 import com.ks.beam.resources.receiver_cant_play
 import com.ks.beam.resources.receiver_how_to
@@ -73,6 +78,7 @@ import com.ks.beam.ui.UpdatesButton
 import com.ks.beam.ui.updateNoticeShown
 import com.ks.beam.update.UpdateService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import java.net.HttpURLConnection
@@ -95,11 +101,18 @@ fun ReceiverScreen(
     canShowOverApps: Boolean = true,
     onAllowOverApps: () -> Unit = {},
     updates: UpdateService? = null,
+    live: LiveView? = null,
 ) {
     MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Color(0xFF0F0F14))) {
         Box(Modifier.fillMaxSize().background(Color(0xFF0F0F14))) {
+            val screen = live?.now
+            if (screen != null) {
+                Live(live, screen)
+                BackHandler { live.stop() }
+                return@Box
+            }
             when (showing) {
-                null -> Ready(name, online, languageChoice, onLanguage, canShowOverApps, onAllowOverApps, updates)
+                null -> Ready(name, online, languageChoice, onLanguage, canShowOverApps, onAllowOverApps, updates, live?.code)
                 is NowShowing.Media -> if (target != null) Playback(target)
                 is NowShowing.Photo -> Photo(showing.url, showing.title)
                 is NowShowing.CannotPlay -> Message(stringResource(Res.string.receiver_cant_play, showing.title))
@@ -118,6 +131,7 @@ private fun Ready(
     canShowOverApps: Boolean,
     onAllowOverApps: () -> Unit,
     updates: UpdateService?,
+    liveCode: String?,
 ) {
     Box(Modifier.fillMaxSize().padding(48.dp)) {
         val focus = remember { FocusRequester() }
@@ -149,6 +163,10 @@ private fun Ready(
                 if (online) stringResource(Res.string.receiver_how_to, name) else stringResource(Res.string.receiver_no_network),
                 color = Color(0xFFC9C6D6), fontSize = 24.sp, textAlign = TextAlign.Center,
             )
+            if (online && liveCode != null) {
+                Spacer(Modifier.height(16.dp))
+                Text(stringResource(Res.string.live_code, liveCode), color = Color(0xFFC9C6D6), fontSize = 24.sp, textAlign = TextAlign.Center)
+            }
             // Without "Display over other apps" a cast cannot come forward while another app is on
             // screen (Android blocks it); a video then waits, paused, until KS Beam is opened.
             if (!canShowOverApps) {
@@ -174,6 +192,31 @@ private fun Ready(
             if (notice && updates != null) {
                 Spacer(Modifier.height(24.dp))
                 UpdateNotice(updates, Modifier.widthIn(max = 720.dp))
+            }
+        }
+    }
+}
+
+/** A live screen as large as fits; who sends it for the first seconds, and when the connection is lost. */
+@Composable
+private fun Live(view: LiveView, screen: LiveNow) {
+    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        AndroidView(
+            factory = { context -> SurfaceView(context).apply { keepScreenOn = true; holder.addCallback(view.surface) } },
+            modifier = Modifier.aspectRatio(screen.width.toFloat() / screen.height),
+        )
+        var hint by remember(screen.name) { mutableStateOf(true) }
+        LaunchedEffect(screen.name) { delay(4000); hint = false }
+        if (hint || screen.lost) {
+            Column(
+                Modifier.align(Alignment.BottomCenter).padding(48.dp).background(Color(0xCC0F0F14), RoundedCornerShape(16.dp)).padding(24.dp, 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    if (screen.lost) stringResource(Res.string.live_lost) else stringResource(Res.string.live_from, screen.name),
+                    color = Color.White, fontSize = 24.sp, lineHeight = 36.sp, textAlign = TextAlign.Center,
+                )
+                Text(stringResource(Res.string.receiver_back_hint), color = Color(0xFFC9C6D6), fontSize = 18.sp, lineHeight = 28.sp)
             }
         }
     }

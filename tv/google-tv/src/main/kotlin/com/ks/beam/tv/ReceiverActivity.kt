@@ -64,6 +64,10 @@ class ReceiverActivity : ComponentActivity() {
                 val ready = stringResource(Res.string.receiver_ready)
                 SideEffect { ReceiverService.readyLabel = ready }
                 val target = ReceiverService.target
+                val live = ReceiverService.live
+                val showsLive = live?.now != null
+                // Game mode where the TV has one: its picture processing adds up to a tenth of a second.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) SideEffect { window.setPreferMinimalPostProcessing(showsLive) }
                 ReceiverScreen(
                     name, ReceiverService.online, ReceiverService.showing.takeIf { target != null }, target, languageChoice,
                     onLanguage = {
@@ -73,6 +77,7 @@ class ReceiverActivity : ComponentActivity() {
                     canShowOverApps = canShowOverApps,
                     onAllowOverApps = ::openOverAppsSetting,
                     updates = updater,
+                    live = live,
                 )
             }
         }
@@ -93,7 +98,14 @@ class ReceiverActivity : ComponentActivity() {
     // activity is the one place that always sees left and right. AndroidX marks this override as
     // library-internal, but overriding it in an app is supported Activity behaviour.
     @SuppressLint("RestrictedApi")
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean = RemoteKeys.handle(event) || super.dispatchKeyEvent(event)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val live = ReceiverService.live?.takeIf { it.now != null }
+        if (live != null && event.keyCode == KeyEvent.KEYCODE_MEDIA_STOP) {
+            if (event.action == KeyEvent.ACTION_DOWN) live.stop()
+            return true
+        }
+        return RemoteKeys.handle(event) || super.dispatchKeyEvent(event)
+    }
 
     override fun onResume() {
         super.onResume()
@@ -110,6 +122,7 @@ class ReceiverActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         ReceiverService.visible = false
+        ReceiverService.live?.stop() // nobody sees it any more
         // A video needs the screen: it pauses when KS Beam leaves it (the sender shows "paused"); a
         // song keeps playing. The receiver keeps running, and a new cast brings KS Beam back.
         val player = ReceiverService.target?.player ?: return
