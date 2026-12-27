@@ -140,6 +140,17 @@ class BeamState(
      */
     fun search() = search(searchRepeats)
 
+    /** Called when the desktop window regains focus (e.g. after allowing Local Network in System Settings). */
+    fun onWindowFocused() {
+        if (renderers.isEmpty()) search(searchRepeats)
+    }
+
+    private fun nextRetryDelayMs(repeatsLeft: Int): Long {
+        val elapsed = searchRepeats - repeatsLeft
+        return if (networkHelp == NetworkHelp.MacLocalNetwork && elapsed < 6) minOf(searchAgainAfterMs, 2_500L)
+        else searchAgainAfterMs
+    }
+
     private fun search(repeats: Int) {
         if (searching) return
         again?.cancel()
@@ -148,7 +159,7 @@ class BeamState(
             val found = mutableListOf<Renderer>()
             try {
                 withContext(Dispatchers.IO) {
-                    val report = { r: Renderer -> scope.launch { found += r; renderers = mergeRenderers(renderers, r) }; Unit }
+                    val report = { r: Renderer -> scope.launch { found += r; renderers = mergeRenderers(renderers, r); nothingFound = false }; Unit }
                     platform.extraRenderers.forEach { location ->
                         DeviceDescription.fetch(location)?.let { r ->
                             report(r)
@@ -175,7 +186,10 @@ class BeamState(
                 if (selected != null && renderers.none { it.id == selected?.id }) selected = null
                 if (selected == null && renderers.size == 1) selected = renderers.first()
                 nothingFound = renderers.isEmpty()
-                if (nothingFound && repeats > 0) again = scope.launch { delay(searchAgainAfterMs); search(repeats - 1) }
+                if (nothingFound && repeats > 0) {
+                    val waitMs = nextRetryDelayMs(repeats)
+                    again = scope.launch { delay(waitMs); search(repeats - 1) }
+                }
             }
         }
     }

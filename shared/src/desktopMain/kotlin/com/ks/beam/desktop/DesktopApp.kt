@@ -22,6 +22,9 @@ import java.awt.dnd.DropTarget
 import java.awt.dnd.DropTargetAdapter
 import java.awt.dnd.DropTargetDragEvent
 import java.awt.dnd.DropTargetDropEvent
+import java.awt.event.WindowEvent
+import java.awt.event.WindowFocusListener
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.DpSize
@@ -217,6 +220,14 @@ fun runDesktopApp(options: DesktopOptions) {
             onPreviewKeyEvent = { state.handleKey(it) || options.extraKeys(it, state) },
         ) {
             platform.window = window
+            DisposableEffect(window, state) {
+                val focusListener = object : WindowFocusListener {
+                    override fun windowGainedFocus(e: WindowEvent) = state.onWindowFocused()
+                    override fun windowLostFocus(e: WindowEvent) {}
+                }
+                window.addWindowFocusListener(focusListener)
+                onDispose { window.removeWindowFocusListener(focusListener) }
+            }
             LaunchedEffect(window) {
                 options.onWindow(window)
                 acceptDroppedFiles(window)
