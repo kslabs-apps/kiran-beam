@@ -11,15 +11,23 @@ import kotlin.test.assertTrue
 class ReleaseRouteTest {
     private val root: File = generateSequence(File(".").absoluteFile) { it.parentFile }
         .first { File(it, ".github/workflows/release.yml").isFile }
-    private val workflowText: String = File(root, ".github/workflows/release.yml").readText()
+    private val workflowText: String = File(root, ".github/workflows/release.yml").readText().replace("\r\n", "\n")
     private val routeScript: String = workflowText
         .substringAfter("# release-route script: begin\n")
         .substringBefore("# release-route script: end")
         .lines()
         .joinToString("\n") { it.removePrefix("          ") }
 
+    private fun shellExecutable(): String {
+        if (!System.getProperty("os.name").orEmpty().startsWith("Windows")) return "sh"
+        return listOf(
+            "C:\\Program Files\\Git\\bin\\sh.exe",
+            "C:\\Program Files\\Git\\usr\\bin\\sh.exe",
+        ).firstOrNull { File(it).isFile } ?: "sh"
+    }
+
     private fun runRoute(eventName: String, refName: String, inputPlatform: String = "", inputVersion: String = ""): Pair<Int, Map<String, String>> {
-        val pb = ProcessBuilder("sh", "-c", routeScript).redirectErrorStream(true)
+        val pb = ProcessBuilder(shellExecutable(), "-c", routeScript).redirectErrorStream(true)
         pb.environment().apply {
             put("EVENT_NAME", eventName)
             put("REF_NAME", refName)
@@ -28,7 +36,7 @@ class ReleaseRouteTest {
             remove("GITHUB_OUTPUT")
         }
         val proc = pb.start()
-        val out = proc.inputStream.bufferedReader().readText()
+        val out = proc.inputStream.bufferedReader().readText().replace("\r\n", "\n")
         assertTrue(proc.waitFor(10, TimeUnit.SECONDS), "route script timed out")
         val code = proc.exitValue()
         val map = out.lineSequence()
