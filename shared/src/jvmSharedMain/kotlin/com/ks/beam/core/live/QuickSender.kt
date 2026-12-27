@@ -119,7 +119,11 @@ class QuickSender(
             val now = System.nanoTime()
             if (lostAt == 0L) { lostAt = now; onLost(true) }
             if (now - lostAt > limits.retryMs * 1_000_000) return finish(LiveResult.NetworkLost)
-            lock.withLock { if (wanted == null) changed.await(limits.retryEveryMs, TimeUnit.MILLISECONDS) }
+            lock.withLock {
+                // Every new frame signals too: wait on, or it would be tried again at each picture.
+                var left = limits.retryEveryMs * 1_000_000
+                while (wanted == null && left > 0) left = changed.awaitNanos(left)
+            }
         }
     }
 
