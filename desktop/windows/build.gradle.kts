@@ -39,7 +39,8 @@ compose.desktop {
             description = "Kiran Beam: cast to TVs and projectors"
             vendor = "KS Labs"
             // jdk.accessibility: the Java Access Bridge, so Narrator and NVDA can read the window.
-            modules("java.prefs", "java.desktop", "java.xml", "jdk.unsupported", "jdk.accessibility")
+            // jdk.crypto.ec: without it the app cannot open a secure connection to GitHub (BM-013).
+            modules("java.prefs", "java.desktop", "java.xml", "jdk.unsupported", "jdk.crypto.ec", "jdk.accessibility")
             windows {
                 // KS Beam's own icon for the .exe, the installer, the Start menu and the taskbar.
                 iconFile.set(project.file("icon.ico"))

@@ -2,11 +2,11 @@ package com.ks.beam.update
 
 import kotlinx.coroutines.flow.StateFlow
 
-/** Where the downloaded update was handed to the system; each has its own sentence. */
-enum class OpenedOn { Mac, Windows, Android }
+/** Where the downloaded update went, each with its own sentence; [MacInstalling]: the app replaces itself and opens again. */
+enum class OpenedOn { Mac, Windows, Android, MacInstalling }
 
-/** What can go wrong, each with its own sentence (`common.appUpdate.*`). */
-enum class UpdateFailure { Check, Unreadable, Download, Damaged, Open }
+/** What can go wrong, each with its own sentence (`common.appUpdate.*`); [Refused]: not proven to be ours (`update.refused`). */
+enum class UpdateFailure { Check, Unreadable, Download, Damaged, Open, Refused }
 
 /** The state of the "App updates" section. */
 sealed interface UpdateStatus {
@@ -38,7 +38,7 @@ interface UpdateService {
     fun setAutoCheck(enabled: Boolean)
     fun checkNow()
 
-    /** Downloads the update found, verifies its SHA-256 and hands it to the system installer. */
+    /** Downloads the update found, verifies it (on a computer also the release's signature) and installs it or hands it to the system installer. */
     fun install()
 
     /** Hides the notice for the version found ("Later"); the section still shows it. */

@@ -1,3 +1,8 @@
+# 2026-12-27
+
+* **Update**: on macOS and Windows an update is opened only when the release's signature proves it is ours, and the Mac app then replaces itself ([Constraints](constraints.md); [Issues](issues.md), BM-012). The desktop runtimes carry `jdk.crypto.ec`, without which GitHub could not be reached (BM-013).
+* **Update**: `ks-utility` moved from `v0.35.0` to `v0.37.0`, whose installer refuses an update without a signature.
+
 # 2026-12-24
 
 * **Update**: the only TV that answers is chosen after 1.5 seconds instead of when the 3-second search ends, and the Mac and Windows apps let the computer sleep when the TV rests, as the phone does ([Casting](casting.md); [Issues](issues.md), BM-009).
