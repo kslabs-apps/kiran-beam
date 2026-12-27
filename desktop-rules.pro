@@ -10,6 +10,9 @@
 -keep class * implements com.sun.jna.Callback { *; }
 -dontwarn com.sun.jna.**
 
+# ks-sync JNI bridge: ProGuard must keep class and native method names unchanged.
+-keep class com.ks.utility.sync.KsSyncNative { *; }
+
 # Coroutines' Swing dispatcher is found through a service loader.
 -keep class kotlinx.coroutines.swing.** { *; }
 -dontwarn kotlinx.coroutines.**

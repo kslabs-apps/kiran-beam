@@ -64,7 +64,10 @@ kotlin {
             dependsOn(commonMain.get())
             kotlin.srcDir(liveBuild)
             // ks-utility's update decisions (versions, the right file, checksums): KS Beam's updater.
-            dependencies { implementation(libs.ks.utility) }
+            dependencies {
+                implementation(libs.ks.utility)
+                implementation(libs.ks.utility.sync)
+            }
         }
         val desktopMain by getting {
             dependsOn(jvmSharedMain)
@@ -125,8 +128,59 @@ compose.resources {
     )
 }
 
+// ---- ks-sync native library for desktop tests (built from ks-utility/rust/ks-sync) ---------------
+abstract class KsSyncHostTask @javax.inject.Inject constructor(private val exec: org.gradle.process.ExecOperations) : DefaultTask() {
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val crateDir: DirectoryProperty
+    @get:OutputDirectory abstract val targetDir: DirectoryProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+    @get:Input abstract val osName: Property<String>
+    @get:Input abstract val osArch: Property<String>
+
+    @TaskAction fun build() {
+        val os = osName.get()
+        val arch = osArch.get()
+        val (triple, fileName) = when {
+            os.startsWith("Mac") && (arch == "aarch64" || arch == "arm64") -> "aarch64-apple-darwin" to "libks_sync.dylib"
+            os.startsWith("Windows") -> "x86_64-pc-windows-msvc" to "ks_sync.dll"
+            else -> "x86_64-unknown-linux-gnu" to "libks_sync.so"
+        }
+        val cargo = if (os.startsWith("Windows")) {
+            val home = System.getenv("USERPROFILE") ?: System.getProperty("user.home")
+            val candidate = File(home, ".cargo/bin/cargo.exe")
+            if (candidate.isFile) candidate.path else "cargo"
+        } else {
+            val candidate = File(System.getProperty("user.home"), ".cargo/bin/cargo")
+            if (candidate.isFile) candidate.path else "cargo"
+        }
+        exec.exec {
+            workingDir = crateDir.get().asFile
+            environment("CARGO_TARGET_DIR", targetDir.get().asFile.path)
+            commandLine(cargo, "build", "--release", "--target", triple)
+        }
+        val built = File(targetDir.get().asFile, "$triple/release/$fileName")
+        val out = outputDir.get().asFile.apply { mkdirs() }
+        built.copyTo(File(out, fileName), overwrite = true)
+    }
+}
+
+val syncHostLibrary by tasks.registering(KsSyncHostTask::class) {
+    description = "Builds libks_sync for the host OS/arch so desktopTest exercises real J-PAKE pairing."
+    crateDir.set(rootProject.layout.projectDirectory.dir("ks-utility/rust/ks-sync"))
+    targetDir.set(layout.buildDirectory.dir("ks-sync-target"))
+    outputDir.set(layout.buildDirectory.dir("ks-sync/host"))
+    osName.set(System.getProperty("os.name").orEmpty())
+    osArch.set(System.getProperty("os.arch").orEmpty())
+}
+
 // The emulator cast test runs only when these point at a running receiver and a media file.
 tasks.withType<Test>().configureEach {
+    dependsOn(syncHostLibrary)
+    val syncOut = syncHostLibrary.flatMap { it.outputDir }
+    jvmArgumentProviders.add(CommandLineArgumentProvider {
+        val os = System.getProperty("os.name").orEmpty()
+        val fileName = if (os.startsWith("Windows")) "ks_sync.dll" else if (os.startsWith("Mac")) "libks_sync.dylib" else "libks_sync.so"
+        listOf("-Dks.sync.lib=${File(syncOut.get().asFile, fileName).absolutePath}")
+    })
     listOf("KS_BEAM_RENDERER", "KS_BEAM_MEDIA", "KS_BEAM_MEDIA_HOST", "KS_BEAM_HOLD_MS", "KS_BEAM_LIVE", "KS_BEAM_LIVE_CODE", "KS_BEAM_LIVE_RATE", "KS_BEAM_TS_OUT", "KS_BEAM_SHOTS").forEach { name ->
         providers.environmentVariable(name).orNull?.let { environment(name, it) }
     }

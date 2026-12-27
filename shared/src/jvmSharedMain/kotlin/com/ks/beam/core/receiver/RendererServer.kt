@@ -53,6 +53,8 @@ class RendererServer(
     bindAddress: InetAddress,
     /** Where this TV takes a live screen (specs/live.md); null when it does not. */
     private val livePort: Int? = null,
+    /** Where this TV accepts one-time J-PAKE pairing (ks-sync); null when not showing a PIN. */
+    private val pairPort: () -> Int? = { null },
 ) : AutoCloseable {
     // Listens on every interface (a TV may have Wi-Fi and Ethernet, an emulator is reached through
     // adb forward on localhost) and announces [bindAddress] as its location.
@@ -228,7 +230,8 @@ class RendererServer(
 """
 
     private fun liveElement() = livePort?.let {
-        "\n<ks:${DeviceDescription.LIVE_ELEMENT} xmlns:ks=\"${DeviceDescription.LIVE_NAMESPACE}\" version=\"${LiveWire.VERSION}\">$it</ks:${DeviceDescription.LIVE_ELEMENT}>"
+        val pair = pairPort()?.let { p -> " pair=\"$p\"" }.orEmpty()
+        "\n<ks:${DeviceDescription.LIVE_ELEMENT} xmlns:ks=\"${DeviceDescription.LIVE_NAMESPACE}\" version=\"${LiveWire.VERSION}\"$pair>$it</ks:${DeviceDescription.LIVE_ELEMENT}>"
     }.orEmpty()
 
     private fun OutputStream.xml(text: String) =

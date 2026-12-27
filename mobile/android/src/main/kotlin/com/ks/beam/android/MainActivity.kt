@@ -51,6 +51,9 @@ class MainActivity : ComponentActivity(), BeamPlatform {
     private val askPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override val live: LiveScreens by lazy { PhoneLiveScreens(this) }
+    override val livePairer: com.ks.beam.core.live.LivePairer by lazy {
+        com.ks.beam.core.live.KsSyncPairer(AndroidSecretBox.openStore(this))
+    }
 
     private var answered: CompletableDeferred<ActivityResult>? = null
     private val askScreen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { answered?.complete(it); answered = null }

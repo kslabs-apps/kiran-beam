@@ -53,6 +53,9 @@ interface BeamPlatform {
     /** "Show on the TV" (specs/live.md); null hides it. */
     val live: LiveScreens? get() = null
 
+    /** Safe one-time pairing store (ks-sync J-PAKE + OS secret storage); null in tests that supply a mock. */
+    val livePairer: com.ks.beam.core.live.LivePairer? get() = null
+
     /** KS Beam's updates from its GitHub releases (the "App updates" section); null in tests. */
     val updater: com.ks.beam.update.UpdateService? get() = null
 

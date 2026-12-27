@@ -70,14 +70,20 @@ internal object LiveWire {
         return b.copyOfRange(5, HELLO_BYTES)
     }
 
-    /** The next message, opened. [max] is what this side accepts at this point. */
-    fun read(input: InputStream, seal: LiveSeal, max: Int, deadlineNs: Long? = null): ByteArray {
+    /** Reads a framed ciphertext (4-byte length + sealed body) with bounds checked before allocating. */
+    fun readSealed(input: InputStream, max: Int, deadlineNs: Long? = null): Pair<ByteArray, ByteArray> {
         val length = ByteArray(4)
         input.readAll(length, deadlineNs)
         val n = getInt(length, 0)
         if (n <= LiveSeal.TAG_BYTES || n > max) throw LiveBrokenException("message length $n")
         val sealed = ByteArray(n)
         input.readAll(sealed, deadlineNs)
+        return length to sealed
+    }
+
+    /** The next message, opened. [max] is what this side accepts at this point. */
+    fun read(input: InputStream, seal: LiveSeal, max: Int, deadlineNs: Long? = null): ByteArray {
+        val (length, sealed) = readSealed(input, max, deadlineNs)
         return seal.open(length, sealed)
     }
 

@@ -29,12 +29,19 @@ interface LiveShow {
  * The TV's side of the quick way (specs/live.md, section 2): takes one sender at a time. [pairing]
  * is asked for each connection; [onWrongCode] tells of a sender that did not have the right keys.
  */
-class QuickReceiver(
-    private val pairing: () -> LivePairing,
+class QuickReceiver private constructor(
+    private val pairings: () -> List<LivePairing>,
     private val show: LiveShow,
-    private val onWrongCode: () -> Unit = {},
-    private val limits: LiveLimits = LiveLimits(),
+    private val onWrongCode: () -> Unit,
+    private val limits: LiveLimits,
+    private val dummy: Unit,
 ) : AutoCloseable {
+    constructor(
+        pairing: () -> LivePairing,
+        show: LiveShow,
+        onWrongCode: () -> Unit = {},
+        limits: LiveLimits = LiveLimits(),
+    ) : this(pairings = { listOf(pairing()) }, show = show, onWrongCode = onWrongCode, limits = limits, dummy = Unit)
     private class Session(val id: ByteArray) {
         /** Null while the connection is lost. */
         var line: Line? = null
@@ -131,14 +138,22 @@ class QuickReceiver(
         val senderNonce = LiveWire.readHello(input, deadline)
         val nonce = ByteArray(LiveWire.NONCE_BYTES).also(LiveWire.random::nextBytes)
         socket.getOutputStream().write(LiveWire.hello(nonce))
-        val keys = pairing().keys(senderNonce, nonce)
-        val open = LiveSeal(keys.toTv)
-        val start = try {
-            LiveWire.read(input, open, LiveWire.MAX_SMALL, deadline)
-        } catch (e: LiveBrokenException) {
-            onWrongCode()
-            throw e
+        val (length, sealed) = LiveWire.readSealed(input, LiveWire.MAX_SMALL, deadline)
+        val candidates = pairings()
+        var matched: Pair<LiveKeys, ByteArray>? = null
+        for (candidate in candidates) {
+            val keys = candidate.keys(senderNonce, nonce)
+            val opened = runCatching { LiveSeal(keys.toTv).open(length, sealed) }.getOrNull()
+            if (opened != null) {
+                matched = keys to opened
+                break
+            }
         }
+        val (keys, start) = matched ?: run {
+            onWrongCode()
+            throw LiveBrokenException("no matching pairing")
+        }
+        val open = LiveSeal(keys.toTv).apply { skipFirst() }
         if (start[0].toInt() != LiveWire.START || start.size !in 1 + LiveWire.SESSION_BYTES..1 + LiveWire.SESSION_BYTES + LiveWire.MAX_NAME) return
         val id = start.copyOfRange(1, 1 + LiveWire.SESSION_BYTES)
         val name = String(start, 1 + LiveWire.SESSION_BYTES, start.size - 1 - LiveWire.SESSION_BYTES).filterNot(Char::isISOControl)
@@ -219,5 +234,15 @@ class QuickReceiver(
         if (current === session && session.line === line) show.call()
     }
 
-    private companion object { const val MAX_CONNECTIONS = 4 }
+    companion object {
+        private const val MAX_CONNECTIONS = 4
+
+        /** Receiver that authenticates incoming senders against any currently paired device secret. */
+        fun forPairings(
+            pairings: () -> List<LivePairing>,
+            show: LiveShow,
+            onWrongCode: () -> Unit = {},
+            limits: LiveLimits = LiveLimits(),
+        ): QuickReceiver = QuickReceiver(pairings, show, onWrongCode, limits, Unit)
+    }
 }

@@ -15,15 +15,28 @@ import android.view.SurfaceHolder
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.ks.beam.android.AndroidSecretBox
 import com.ks.beam.core.live.DevOnlyCodePairing
 import com.ks.beam.core.live.FrameQueue
 import com.ks.beam.core.live.H264
+import com.ks.beam.core.live.KsSyncPairer
 import com.ks.beam.core.live.LiveFormat
 import com.ks.beam.core.live.LiveFrame
+import com.ks.beam.core.live.LivePairingStore
 import com.ks.beam.core.live.LiveShow
+import com.ks.beam.core.live.LiveSyncNative
+import com.ks.beam.core.live.PairedDevice
+import com.ks.beam.core.live.PairedLivePairing
+import com.ks.beam.core.live.PairedPeer
 import com.ks.beam.core.live.QuickReceiver
 import com.ks.beam.core.live.ShowEnd
+import com.ks.utility.sync.KsSyncNative
+import com.ks.utility.sync.PairingGuard
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -33,20 +46,38 @@ data class LiveNow(val name: String, val width: Int, val height: Int, val lost: 
 /**
  * Shows a live screen (specs/live.md, section 4): [QuickReceiver] takes the frames, MediaCodec decodes
  * them straight onto a [SurfaceHolder]'s surface. Each picture goes to the display as soon as it is
- * decoded; nothing is kept to smooth the movement. [now] and [code] are read on the main thread.
+ * decoded; nothing is kept to smooth the movement. Pairing uses `ks-sync` (J-PAKE) once per device
+ * with [PairingGuard] (2 minutes, 3 tries) and stores only `tokenHash` under the Android Keystore.
+ * [now], [code] (active one-time PIN), and [pairedDevices] are read on the main thread.
  */
-class LiveView private constructor(private val onStart: () -> Unit) : LiveShow, AutoCloseable {
+class LiveView private constructor(
+    private val deviceName: String,
+    private val store: LivePairingStore,
+    private val onStart: () -> Unit,
+) : LiveShow, AutoCloseable {
     var now by mutableStateOf<LiveNow?>(null)
         private set
-    /** The code of the DEV-only trial pairing, for the ready screen. */
-    var code by mutableStateOf(DevOnlyCodePairing.newCode())
+
+    /** The active one-time 6-digit pairing PIN while [PairingGuard.isShown] is true; null otherwise. */
+    var code by mutableStateOf<String?>(null)
         private set
-    @Volatile private var codeNow = code
-    private var wrongCodes = 0
+
+    /** Devices paired with this TV (names and IDs only; no secret). */
+    var pairedDevices by mutableStateOf(store.peers())
+        private set
+
+    /** Port currently accepting J-PAKE pairing; null when no PIN is shown. */
+    @Volatile var pairPort: Int? = null
+        private set
 
     private val main = Handler(Looper.getMainLooper())
     private val thread = HandlerThread("ks-beam-live-decode").apply { start() }
     private val work = Handler(thread.looper)
+    private val guard = PairingGuard()
+    private val pairLock = Any()
+    @Volatile private var pairingActive = false
+    @Volatile private var pairingThread: Thread? = null
+    private val hidePin = Runnable { stopPairing() }
 
     // Only on [work].
     private var display: Surface? = null
@@ -66,6 +97,134 @@ class LiveView private constructor(private val onStart: () -> Unit) : LiveShow, 
 
     val port: Int get() = quick.port
 
+    /** Opens a fresh 2-minute, 3-try pairing window on a new J-PAKE port. */
+    fun showPin() {
+        stopPairing()
+        if (!LiveSyncNative.ensureLoaded()) {
+            Log.w(TAG, "libks_sync unavailable; cannot show pairing PIN")
+            return
+        }
+        val pin = try {
+            KsSyncNative.newPin().toString(StandardCharsets.US_ASCII)
+        } catch (e: Exception) {
+            Log.w(TAG, "could not generate pairing PIN", e)
+            return
+        }
+        val ownKey = try {
+            store.ownPkcs8()
+        } catch (e: Exception) {
+            Log.w(TAG, "could not load device key", e)
+            return
+        }
+        val listener = try {
+            KsSyncNative.bindListener("0.0.0.0", 0)
+        } catch (e: Exception) {
+            ownKey.fill(0)
+            Log.w(TAG, "could not bind pairing port", e)
+            return
+        }
+        val listeningPort = listener.port
+        synchronized(pairLock) {
+            guard.show()
+            pairingActive = true
+            pairPort = listeningPort
+        }
+        main.post {
+            code = pin
+            main.removeCallbacks(hidePin)
+            main.postDelayed(hidePin, PairingGuard.SHOWN_MS)
+        }
+        val safeName = KsSyncPairer.sanitizeDeviceName(deviceName)
+        val worker = Thread({
+            val pinBytes = pin.toByteArray(StandardCharsets.US_ASCII)
+            try {
+                while (pairingActive && synchronized(pairLock) { guard.isShown }) {
+                    val began = synchronized(pairLock) { guard.begin() }
+                    if (!began) break
+                    var paired = false
+                    try {
+                        val res = KsSyncNative.pairListen(listener, ownKey, safeName, pinBytes, 15_000)
+                        if (!pairingActive) {
+                            synchronized(pairLock) { guard.end(false) }
+                            break
+                        }
+                        val spent = synchronized(pairLock) { guard.spend() }
+                        if (spent) {
+                            val id = LivePairingStore.hex(res.peerKey)
+                            store.put(PairedDevice(id = id, name = res.peerName, peerKey = res.peerKey, secret = res.tokenHash))
+                            paired = true
+                            main.post { pairedDevices = store.peers() }
+                            Log.i(TAG, "paired device: ${res.peerName}")
+                        }
+                    } catch (e: Exception) {
+                        if (!pairingActive) {
+                            synchronized(pairLock) { guard.end(false) }
+                            break
+                        }
+                        synchronized(pairLock) { guard.spend() }
+                        Log.w(TAG, "pairing attempt failed: ${e.message}")
+                    } finally {
+                        if (pairingActive) synchronized(pairLock) { guard.end(paired) }
+                    }
+                    if (paired || !synchronized(pairLock) { guard.isShown }) break
+                }
+            } finally {
+                ownKey.fill(0)
+                pinBytes.fill(0)
+                // Always close the listener on the pairing thread itself (never while accept() runs elsewhere).
+                runCatching { listener.close() }
+                synchronized(pairLock) {
+                    if (pairPort == listeningPort) {
+                        pairingActive = false
+                        pairPort = null
+                        guard.hide()
+                    }
+                }
+                main.post {
+                    if (code == pin) {
+                        code = null
+                        main.removeCallbacks(hidePin)
+                    }
+                }
+            }
+        }, "ks-beam-live-pair").apply { isDaemon = true }
+        pairingThread = worker
+        worker.start()
+    }
+
+    /** Closes the active pairing window safely by waking accept() via loopback. */
+    fun stopPairing() {
+        val portToWake: Int?
+        synchronized(pairLock) {
+            pairingActive = false
+            portToWake = pairPort
+            pairPort = null
+            guard.hide()
+        }
+        main.post {
+            main.removeCallbacks(hidePin)
+            code = null
+        }
+        if (portToWake != null) {
+            Thread({
+                runCatching { Socket().use { it.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), portToWake), 300) } }
+            }, "ks-beam-pair-wake").apply { isDaemon = true }.start()
+        }
+        pairingThread?.let { t ->
+            if (Thread.currentThread() !== t) runCatching { t.join(500) }
+        }
+        pairingThread = null
+    }
+
+    /** Removes a paired device, ends any active live session, and opens a fresh PIN if none remain. */
+    fun forgetDevice(id: String) {
+        if (!store.forget(id)) return
+        quick.stop()
+        val remaining = store.peers()
+        main.post { pairedDevices = remaining }
+        if (remaining.isEmpty()) showPin()
+    }
+
     /** Ends the live screen, if there is one, and tells its sender. */
     fun stop() = quick.stop()
 
@@ -81,6 +240,7 @@ class LiveView private constructor(private val onStart: () -> Unit) : LiveShow, 
     }
 
     override fun close() {
+        stopPairing()
         quick.close()
         work.post { release(); thread.quitSafely() }
     }
@@ -129,9 +289,6 @@ class LiveView private constructor(private val onStart: () -> Unit) : LiveShow, 
         work.post { release(); format = null; summary() }
         main.post { main.removeCallbacks(notSeen); now = null }
     }
-
-    /** A wrong code is guessed at most five times. */
-    private fun wrongCode() { main.post { if (++wrongCodes % 5 == 0) { code = DevOnlyCodePairing.newCode(); codeNow = code } } }
 
     // ---- The surface ------------------------------------------------------------------------------
 
@@ -275,7 +432,14 @@ class LiveView private constructor(private val onStart: () -> Unit) : LiveShow, 
     }
 
     // Last, so everything above is there when the first sender connects.
-    private val quick = QuickReceiver({ DevOnlyCodePairing.create(codeNow)!! }, this, ::wrongCode)
+    private val quick = QuickReceiver.forPairings(
+        pairings = { store.all().map { PairedLivePairing(it.secret) } },
+        show = this,
+    )
+
+    init {
+        if (pairedDevices.isEmpty()) showPin()
+    }
 
     companion object {
         private const val TAG = "KSBeam"
@@ -285,13 +449,23 @@ class LiveView private constructor(private val onStart: () -> Unit) : LiveShow, 
         private const val NOT_SEEN_MS = 10_000L
 
         /**
-         * Null in every release build: its pairing is still missing (specs/live.md, section 2). Two
-         * locks, the constant of a DEV build and the debuggable flag, which no release APK has.
+         * Creates the live receiver backed by `ks-sync` J-PAKE pairing and Android Keystore storage.
+         * Release enablement moves in Commit 3; DEV-only guard stays here for Commit 2.
          */
         fun create(context: Context, onStart: () -> Unit): LiveView? {
             val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
             if (!debuggable || !DevOnlyCodePairing.allowed) return null
-            return try { LiveView(onStart) } catch (e: java.io.IOException) { Log.w(TAG, "live receiver did not start", e); null }
+            if (!LiveSyncNative.ensureLoaded()) {
+                Log.w(TAG, "libks_sync not loaded; live receiver disabled")
+                return null
+            }
+            return try {
+                val store = AndroidSecretBox.openStore(context)
+                LiveView(tvName(context), store, onStart)
+            } catch (e: java.io.IOException) {
+                Log.w(TAG, "live receiver did not start", e)
+                null
+            }
         }
     }
 }

@@ -28,6 +28,8 @@ data class Renderer(
     val connectionManagerType: String? = null,
     /** Where Kiran Beam on the TV takes a live screen (specs/live.md); null for every other device. */
     val livePort: Int? = null,
+    /** Where Kiran Beam on the TV accepts one-time J-PAKE pairing (ks-sync); null when not pairing now. */
+    val pairPort: Int? = null,
 ) {
     /** The renderer's host, used to pick the local interface that reaches it. */
     val host: String get() = URI(avTransportUrl).host
@@ -73,6 +75,7 @@ object DeviceDescription {
                 connectionManagerUrl = cm?.first,
                 connectionManagerType = cm?.second,
                 livePort = livePort(device),
+                pairPort = pairPort(device),
             )
         }
         return null
@@ -83,6 +86,13 @@ object DeviceDescription {
         val e = device.getElementsByTagNameNS(LIVE_NAMESPACE, LIVE_ELEMENT).item(0) as? Element ?: return null
         if (e.getAttribute("version") != LiveWire.VERSION.toString()) return null
         return e.textContent.trim().toIntOrNull()?.takeIf { it in 1..65535 }
+    }
+
+    /** The pairing port announced alongside the live port while the TV accepts a new device. */
+    private fun pairPort(device: Element): Int? {
+        val e = device.getElementsByTagNameNS(LIVE_NAMESPACE, LIVE_ELEMENT).item(0) as? Element ?: return null
+        if (e.getAttribute("version") != LiveWire.VERSION.toString()) return null
+        return e.getAttribute("pair").trim().toIntOrNull()?.takeIf { it in 1..65535 }
     }
 
     const val LIVE_NAMESPACE = "urn:kslabs-apps:beam-live"

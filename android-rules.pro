@@ -4,3 +4,6 @@
 # Line numbers in stack traces, without the source file names.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# ks-sync JNI bridge: R8 must keep class and native method names unchanged.
+-keep class com.ks.utility.sync.KsSyncNative { *; }

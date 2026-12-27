@@ -17,6 +17,33 @@ interface LivePairing {
 }
 
 /**
+ * Safe pairing derived from the shared 32-byte `tokenHash(token)` established once via `ks-sync`
+ * J-PAKE pairing (specs/live.md, section 2) and both connection nonces.
+ */
+class PairedLivePairing(secret: ByteArray) : LivePairing {
+    private val secret: ByteArray = secret.copyOf()
+
+    init {
+        require(this.secret.size == 32) { "paired secret must be 32 bytes" }
+    }
+
+    override fun keys(senderNonce: ByteArray, tvNonce: ByteArray): LiveKeys {
+        val seed = hmac(secret, "ks-beam live paired 1".toByteArray() + senderNonce + tvNonce)
+        return LiveKeys(
+            toTv = hmac(seed, "ks-beam live 1 sender to tv".toByteArray()).copyOf(KEY_BYTES),
+            toSender = hmac(seed, "ks-beam live 1 tv to sender".toByteArray()).copyOf(KEY_BYTES),
+        )
+    }
+
+    private companion object {
+        const val KEY_BYTES = 16
+    }
+}
+
+private fun hmac(key: ByteArray, data: ByteArray): ByteArray =
+    Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }.doFinal(data)
+
+/**
  * DEV ONLY, for the trial of specs/live.md: the keys come from the 6-digit code on the TV and the two
  * nonces alone. Someone who records the connection can try all million codes at leisure, so this is
  * no protection for real use. ks-sync's pairing (J-PAKE) replaces it before any release. [create]
@@ -40,9 +67,6 @@ class DevOnlyCodePairing internal constructor(private val code: String) : LivePa
         fun newCode(): String = "%06d".format(java.util.Locale.ROOT, SecureRandom().nextInt(1_000_000))
 
         private const val KEY_BYTES = 16
-
-        private fun hmac(key: ByteArray, data: ByteArray): ByteArray =
-            Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }.doFinal(data)
     }
 }
 
@@ -58,6 +82,12 @@ internal class LiveSeal(key: ByteArray) {
     private val key = SecretKeySpec(key, "AES")
     private val cipher = Cipher.getInstance("AES/GCM/NoPadding")
     private var number = 0L
+
+    /** Advances past message 0 when a trial open already authenticated the START frame. */
+    fun skipFirst() {
+        check(number == 0L)
+        number = 1L
+    }
 
     private fun next(mode: Int) {
         check(number < Long.MAX_VALUE)

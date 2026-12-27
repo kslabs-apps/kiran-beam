@@ -60,6 +60,84 @@ if (ksVariant.isNotEmpty() && !isDevVariant && ksVariant != "prod") {
     throw GradleException("Unsupported -PksVariant='$ksVariant' (expected 'dev' or 'prod').")
 }
 
+// ---- ks-sync native libraries for Android (arm64-v8a + armeabi-v7a for 32-bit Google TV) ---------
+abstract class SyncAndroidLibrariesTask @javax.inject.Inject constructor(
+    private val exec: org.gradle.process.ExecOperations,
+) : DefaultTask() {
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val crateDir: DirectoryProperty
+    @get:Input abstract val sdkDirPath: Property<String>
+    @get:Input abstract val ndkHomeEnv: Property<String>
+    @get:OutputDirectory abstract val targetDir: DirectoryProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction fun build() {
+        val ndkDir = resolveNdk()
+        val hostTag = listOf("darwin-x86_64", "darwin-arm64", "linux-x86_64", "windows-x86_64")
+            .firstOrNull { File(ndkDir, "toolchains/llvm/prebuilt/$it/bin").isDirectory }
+            ?: throw GradleException("No LLVM prebuilt toolchain found under NDK: $ndkDir")
+        val bin = File(ndkDir, "toolchains/llvm/prebuilt/$hostTag/bin")
+        val isWin = System.getProperty("os.name").orEmpty().startsWith("Windows")
+        val ext = if (isWin) ".cmd" else ""
+        val ar = File(bin, if (isWin) "llvm-ar.exe" else "llvm-ar")
+        val cargo = File(System.getProperty("user.home"), if (isWin) ".cargo/bin/cargo.exe" else ".cargo/bin/cargo")
+            .let { if (it.isFile) it.path else "cargo" }
+        val abis = listOf(
+            Triple("aarch64-linux-android", "arm64-v8a", "aarch64-linux-android26-clang$ext"),
+            Triple("armv7-linux-androideabi", "armeabi-v7a", "armv7a-linux-androideabi26-clang$ext"),
+        )
+        for ((triple, abi, clangName) in abis) {
+            val cc = File(bin, clangName).absolutePath
+            val envPrefix = triple.uppercase().replace('-', '_')
+            val ccKey = "CC_${triple.replace('-', '_')}"
+            val arKey = "AR_${triple.replace('-', '_')}"
+            exec.exec {
+                workingDir = crateDir.get().asFile
+                environment("CARGO_TARGET_DIR", targetDir.get().asFile.path)
+                environment("PATH", "${bin.absolutePath}${File.pathSeparator}${System.getenv("PATH").orEmpty()}")
+                environment(ccKey, cc)
+                environment(arKey, ar.absolutePath)
+                environment("CARGO_TARGET_${envPrefix}_LINKER", cc)
+                environment("CARGO_TARGET_${envPrefix}_AR", ar.absolutePath)
+                environment("RUSTFLAGS", "-C link-arg=-Wl,-z,max-page-size=16384")
+                commandLine(cargo, "build", "--release", "--target", triple)
+            }
+            val dest = File(outputDir.get().asFile, "$abi/libks_sync.so")
+            dest.parentFile.mkdirs()
+            File(targetDir.get().asFile, "$triple/release/libks_sync.so").copyTo(dest, overwrite = true)
+        }
+    }
+
+    private fun resolveNdk(): File {
+        val env = ndkHomeEnv.get()
+        if (env.isNotBlank() && File(env).isDirectory) return File(env)
+        val sdk = sdkDirPath.get()
+        if (sdk.isNotBlank()) {
+            val ndkRoot = File(sdk, "ndk")
+            val latest = ndkRoot.listFiles()?.filter { it.isDirectory }?.maxByOrNull { it.name }
+            if (latest != null) return latest
+        }
+        throw GradleException("Android NDK not found. Set ANDROID_NDK_HOME or install an NDK under the Android SDK.")
+    }
+}
+
+val detectedSdkDir: String = run {
+    val lp = rootProject.file("local.properties")
+    val fromProps = if (lp.isFile) java.util.Properties().apply { lp.inputStream().use(::load) }.getProperty("sdk.dir") else null
+    providers.environmentVariable("ANDROID_HOME").orNull
+        ?: providers.environmentVariable("ANDROID_SDK_ROOT").orNull
+        ?: fromProps
+        ?: "${System.getProperty("user.home")}/Library/Android/sdk"
+}
+
+val syncAndroidLibraries by tasks.registering(SyncAndroidLibrariesTask::class) {
+    description = "Builds libks_sync.so for arm64-v8a and armeabi-v7a (32-bit Google TV)."
+    crateDir.set(layout.projectDirectory.dir("ks-utility/rust/ks-sync"))
+    sdkDirPath.set(detectedSdkDir)
+    ndkHomeEnv.set(providers.environmentVariable("ANDROID_NDK_HOME").orElse(""))
+    targetDir.set(layout.buildDirectory.dir("ks-sync-android-target"))
+    outputDir.set(layout.buildDirectory.dir("sync/android/jniLibs"))
+}
+
 subprojects {
     plugins.withId("com.android.application") {
         val tv = path == ":tv:google-tv"
@@ -109,7 +187,9 @@ subprojects {
             }
             buildFeatures { compose = true }
             androidResources { localeFilters += listOf("en", "hi") }
+            sourceSets.getByName("main").jniLibs.directories.add(rootProject.layout.buildDirectory.dir("sync/android/jniLibs").get().asFile.absolutePath)
         }
+        tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(syncAndroidLibraries) }
         // Guard: release builds must never carry the ".dev" suffix or run with -PksVariant=dev.
         val guardProjectPath = path
         val releaseSuffix = extensions.getByType(com.android.build.api.dsl.ApplicationExtension::class.java)

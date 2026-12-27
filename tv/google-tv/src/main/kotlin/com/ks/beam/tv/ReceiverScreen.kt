@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,8 +64,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.PlayerView
 import com.ks.beam.resources.Res
 import com.ks.beam.resources.live_code
+import com.ks.beam.resources.live_code_pair_hint
+import com.ks.beam.resources.live_forget_device
 import com.ks.beam.resources.live_from
 import com.ks.beam.resources.live_lost
+import com.ks.beam.resources.live_pair_button
+import com.ks.beam.resources.live_pair_new_code
+import com.ks.beam.resources.live_paired_device
+import com.ks.beam.core.live.PairedPeer
 import com.ks.beam.resources.receiver_back_hint
 import com.ks.beam.resources.receiver_cant_play
 import com.ks.beam.resources.receiver_how_to
@@ -112,7 +120,14 @@ fun ReceiverScreen(
                 return@Box
             }
             when (showing) {
-                null -> Ready(name, online, languageChoice, onLanguage, canShowOverApps, onAllowOverApps, updates, live?.code)
+                null -> Ready(
+                    name, online, languageChoice, onLanguage, canShowOverApps, onAllowOverApps, updates,
+                    liveCode = live?.code,
+                    pairedDevices = live?.pairedDevices.orEmpty(),
+                    hasLive = live != null,
+                    onShowPin = { live?.showPin() },
+                    onForgetDevice = { live?.forgetDevice(it) },
+                )
                 is NowShowing.Media -> if (target != null) Playback(target)
                 is NowShowing.Photo -> Photo(showing.url, showing.title)
                 is NowShowing.CannotPlay -> Message(stringResource(Res.string.receiver_cant_play, showing.title))
@@ -122,6 +137,7 @@ fun ReceiverScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Ready(
     name: String,
@@ -132,6 +148,10 @@ private fun Ready(
     onAllowOverApps: () -> Unit,
     updates: UpdateService?,
     liveCode: String?,
+    pairedDevices: List<PairedPeer> = emptyList(),
+    hasLive: Boolean = false,
+    onShowPin: () -> Unit = {},
+    onForgetDevice: (String) -> Unit = {},
 ) {
     Box(Modifier.fillMaxSize().padding(48.dp)) {
         val focus = remember { FocusRequester() }
@@ -163,9 +183,48 @@ private fun Ready(
                 if (online) stringResource(Res.string.receiver_how_to, name) else stringResource(Res.string.receiver_no_network),
                 color = Color(0xFFC9C6D6), fontSize = 24.sp, textAlign = TextAlign.Center,
             )
-            if (online && liveCode != null) {
-                Spacer(Modifier.height(16.dp))
-                Text(stringResource(Res.string.live_code, liveCode), color = Color(0xFFC9C6D6), fontSize = 24.sp, textAlign = TextAlign.Center)
+            if (online && hasLive) {
+                Spacer(Modifier.height(14.dp))
+                if (liveCode != null) {
+                    Text(stringResource(Res.string.live_code, liveCode), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(4.dp))
+                    Text(stringResource(Res.string.live_code_pair_hint), color = Color(0xFFC9C6D6), fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center)
+                }
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    var pairFocused by remember { mutableStateOf(false) }
+                    Button(
+                        onClick = onShowPin,
+                        modifier = Modifier.heightIn(min = 48.dp).onFocusChanged { pairFocused = it.isFocused }
+                            .border(3.dp, if (pairFocused) Color.White else Color.Transparent, RoundedCornerShape(50)),
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+                    ) {
+                        Text(stringResource(if (liveCode == null) Res.string.live_pair_button else Res.string.live_pair_new_code), fontSize = 18.sp, lineHeight = 26.sp)
+                    }
+                    pairedDevices.forEach { peer ->
+                        var forgetFocused by remember(peer.id) { mutableStateOf(false) }
+                        val forgetLabel = stringResource(Res.string.live_forget_device)
+                        val buttonText = if (pairedDevices.size == 1) forgetLabel else "$forgetLabel (${peer.name})"
+                        Button(
+                            onClick = { onForgetDevice(peer.id) },
+                            modifier = Modifier.heightIn(min = 48.dp).onFocusChanged { forgetFocused = it.isFocused }
+                                .border(3.dp, if (forgetFocused) Color.White else Color.Transparent, RoundedCornerShape(50)),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                        ) {
+                            Text(buttonText, fontSize = 16.sp, lineHeight = 24.sp, maxLines = 1)
+                        }
+                    }
+                }
+                if (pairedDevices.isNotEmpty() && liveCode == null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(Res.string.live_paired_device, pairedDevices.joinToString(", ") { it.name }),
+                        color = Color(0xFFC9C6D6), fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center,
+                    )
+                }
             }
             // Without "Display over other apps" a cast cannot come forward while another app is on
             // screen (Android blocks it); a video then waits, paused, until KS Beam is opened.

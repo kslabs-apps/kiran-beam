@@ -22,4 +22,5 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.compose.resources)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.ks.utility.sync)
 }

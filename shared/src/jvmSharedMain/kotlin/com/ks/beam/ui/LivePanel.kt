@@ -103,6 +103,7 @@ import com.ks.beam.resources.live_one_app_hint
 import com.ks.beam.resources.live_open_settings
 import com.ks.beam.resources.live_part
 import com.ks.beam.resources.live_part_hint
+import com.ks.beam.resources.live_paired_ready
 import com.ks.beam.resources.live_phone
 import com.ks.beam.resources.live_phone_asks
 import com.ks.beam.resources.live_phone_showing
@@ -217,6 +218,10 @@ private fun ColumnScope.Choices(state: LiveState, tv: String) {
     if (state.displays.size > 1 && (state.choice == LiveChoice.Part || state.choice == LiveChoice.Whole)) Screens(state)
     if (state.choice == LiveChoice.Part) Frame(state)
     Text(stringResource(if (state.phone) Res.string.live_phone_asks else if (state.bySystem) Res.string.live_second_by_system else about(state.choice)))
+    if (state.way == LiveWay.Quick && !state.bySystem && state.paired) {
+        Spacer(Modifier.height(12.dp))
+        Quiet(stringResource(Res.string.live_paired_ready, tv))
+    }
     if (state.needsCode) {
         Spacer(Modifier.height(16.dp))
         OutlinedTextField(

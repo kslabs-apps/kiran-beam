@@ -79,8 +79,12 @@ class BeamState(
 
     /** "Show on the TV"; null where the platform can't read its screen. A cast and a showing never both run. */
     val live: LiveState? = platform.live?.let { screens ->
-        LiveState(screens, scope, makeWay = ::makeWay, onStarted = { platform.settings.remember(it) },
-            quickAllowed = DevOnlyCodePairing.allowed || pairing != null, pairing = pairing ?: DevOnlyCodePairing::create)
+        LiveState(
+            screens, scope, makeWay = ::makeWay, onStarted = { platform.settings.remember(it) },
+            quickAllowed = DevOnlyCodePairing.allowed || pairing != null,
+            pairing = pairing ?: DevOnlyCodePairing::create,
+            pairer = if (pairing != null) null else platform.livePairer,
+        )
     }
 
     /** Stops a cast for a showing; the answer waits (blocking) until its TV has been told. */

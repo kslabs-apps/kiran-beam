@@ -79,6 +79,9 @@ private class DesktopPlatform(
     override val live: LiveScreens?,
 ) : BeamPlatform {
     override val settings: SettingsStore = PrefsSettings()
+    override val livePairer: com.ks.beam.core.live.LivePairer? by lazy {
+        runCatching { DesktopSecretBox.openStore()?.let { com.ks.beam.core.live.KsSyncPairer(it) } }.getOrNull()
+    }
     override val extraRenderers: List<String> = listOfNotNull(System.getenv("KS_BEAM_RENDERER")?.takeIf { it.isNotBlank() })
     var window: Frame? = null
 

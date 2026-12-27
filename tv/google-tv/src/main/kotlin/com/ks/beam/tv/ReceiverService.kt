@@ -60,7 +60,7 @@ class ReceiverService : Service() {
         session = MediaSession.Builder(this, t.player).setSessionActivity(openActivity()).build()
         goForeground()
         Thread({
-            val started = startReceiver(this, tvName(this), t, live?.port)
+            val started = startReceiver(this, tvName(this), t, live?.port, pairPort = { live?.pairPort })
             if (stopped) started?.close() else {
                 receiver = started
                 Handler(Looper.getMainLooper()).post { online = started != null }

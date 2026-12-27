@@ -49,6 +49,38 @@ val liveLibrary by tasks.registering(LiveLibraryTask::class) {
     appleSilicon.set(onAppleSilicon)
     outputDir.set(layout.buildDirectory.dir("live/app"))
 }
+abstract class SyncMacLibraryTask @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val crateDir: DirectoryProperty
+    @get:Input abstract val appleSilicon: Property<Boolean>
+    @get:OutputDirectory abstract val targetDir: DirectoryProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction fun build() {
+        val dir = File(outputDir.get().asFile, "macos-arm64").apply { mkdirs() }
+        if (!appleSilicon.get()) return
+        val cargo = File(System.getProperty("user.home"), ".cargo/bin/cargo").let { if (it.isFile) it.path else "cargo" }
+        exec.exec {
+            workingDir = crateDir.get().asFile
+            environment("CARGO_TARGET_DIR", targetDir.get().asFile.path)
+            commandLine(cargo, "build", "--release", "--target", "aarch64-apple-darwin")
+        }
+        val out = File(dir, "libks_sync.dylib")
+        File(targetDir.get().asFile, "aarch64-apple-darwin/release/libks_sync.dylib").copyTo(out, overwrite = true)
+        exec.exec { commandLine("install_name_tool", "-id", "@rpath/libks_sync.dylib", out.path) }
+    }
+}
+val syncMacLibrary by tasks.registering(SyncMacLibraryTask::class) {
+    description = "Builds libks_sync.dylib (J-PAKE pairing) for macOS arm64."
+    crateDir.set(rootProject.layout.projectDirectory.dir("ks-utility/rust/ks-sync"))
+    appleSilicon.set(onAppleSilicon)
+    targetDir.set(layout.buildDirectory.dir("ks-sync-target"))
+    outputDir.set(layout.buildDirectory.dir("sync/app"))
+}
+val appNativeResources by tasks.registering(Sync::class) {
+    from(liveLibrary)
+    from(syncMacLibrary)
+    into(layout.buildDirectory.dir("appResources"))
+}
 // The same library plus made-up pictures and a decoder; never in the app.
 val liveTestLibrary by tasks.registering(LiveLibraryTask::class) {
     description = "Builds libkslive.dylib with the functions the tests need."
@@ -57,8 +89,9 @@ val liveTestLibrary by tasks.registering(LiveLibraryTask::class) {
     outputDir.set(layout.buildDirectory.dir("live/test"))
 }
 tasks.test {
-    dependsOn(liveTestLibrary)
+    dependsOn(liveTestLibrary, syncMacLibrary)
     systemProperty("compose.application.resources.dir", layout.buildDirectory.dir("live/test/macos-arm64").get().asFile.path)
+    systemProperty("ks.sync.lib", layout.buildDirectory.file("sync/app/macos-arm64/libks_sync.dylib").get().asFile.path)
 }
 // For aiDevTest/live-try.sh, which starts Java itself.
 tasks.register("liveTryClasspath") {
@@ -104,7 +137,7 @@ compose.desktop {
             packageVersion = installerVersion // not "packageVersion = packageVersion": that names this block's own, unset property
             description = "Kiran Beam: cast to TVs and projectors"
             vendor = "KS Labs"
-            appResourcesRootDir.set(liveLibrary.flatMap { it.outputDir })
+            appResourcesRootDir.set(appNativeResources.map { layout.buildDirectory.dir("appResources").get() })
             modules("java.prefs", "java.desktop", "java.xml", "jdk.unsupported")
             macOS {
                 // KS Beam's own icon for the .app, the .dmg and the Dock (never the Kotlin logo).

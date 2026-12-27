@@ -37,6 +37,39 @@ val liveLibrary by tasks.registering(LiveLibraryTask::class) {
     onWindows.set(System.getProperty("os.name").startsWith("Windows"))
     outputDir.set(layout.buildDirectory.dir("live/app"))
 }
+abstract class SyncWindowsLibraryTask @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val crateDir: DirectoryProperty
+    @get:Input abstract val onWindows: Property<Boolean>
+    @get:OutputDirectory abstract val targetDir: DirectoryProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction fun build() {
+        val dir = File(outputDir.get().asFile, "windows-x64").apply { mkdirs() }
+        if (!onWindows.get()) return
+        val home = System.getenv("USERPROFILE") ?: System.getProperty("user.home")
+        val cargo = File(home, ".cargo/bin/cargo.exe").let { if (it.isFile) it.path else "cargo" }
+        exec.exec {
+            workingDir = crateDir.get().asFile
+            environment("CARGO_TARGET_DIR", targetDir.get().asFile.path)
+            environment("PATH", "$home\\.cargo\\bin;${System.getenv("PATH").orEmpty()}")
+            commandLine(cargo, "build", "--release", "--target", "x86_64-pc-windows-msvc")
+        }
+        File(targetDir.get().asFile, "x86_64-pc-windows-msvc/release/ks_sync.dll")
+            .copyTo(File(dir, "ks_sync.dll"), overwrite = true)
+    }
+}
+val syncWindowsLibrary by tasks.registering(SyncWindowsLibraryTask::class) {
+    description = "Builds ks_sync.dll (J-PAKE pairing) for Windows x64."
+    crateDir.set(rootProject.layout.projectDirectory.dir("ks-utility/rust/ks-sync"))
+    onWindows.set(System.getProperty("os.name").startsWith("Windows"))
+    targetDir.set(layout.buildDirectory.dir("ks-sync-target"))
+    outputDir.set(layout.buildDirectory.dir("sync/app"))
+}
+val appNativeResources by tasks.registering(Sync::class) {
+    from(liveLibrary)
+    from(syncWindowsLibrary)
+    into(layout.buildDirectory.dir("appResources"))
+}
 
 // jpackage needs MAJOR >= 1; untagged development builds package as 1.0.0.
 val versionName = (rootProject.extra["appVersionName"] as String).substringBefore('-')
@@ -63,7 +96,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
             packageName = windowsAppName
-            appResourcesRootDir.set(liveLibrary.flatMap { it.outputDir })
+            appResourcesRootDir.set(appNativeResources.map { layout.buildDirectory.dir("appResources").get() })
             packageVersion = installerVersion // not "packageVersion = packageVersion": that names this block's own, unset property
             description = "Kiran Beam: cast to TVs and projectors"
             vendor = "KS Labs"
