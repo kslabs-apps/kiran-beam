@@ -67,7 +67,7 @@ class MacScreenSource : ScreenSource {
         return LiveSessions.start(lib, what, sink)
     }
 
-    private companion object {
+    internal companion object {
         val native: KsLive? by lazy { runCatching { KsLive.load() }.getOrNull() }
     }
 }
@@ -148,7 +148,21 @@ internal interface KsLive : Library {
     fun ks_live_keyframe(session: Long)
     fun ks_live_move(session: Long, x: Double, y: Double, width: Double, height: Double)
     fun ks_live_stop(session: Long)
+    fun ks_live_display_size(display: Long, out: DoubleArray): Int
 
+    fun ks_outline_show(
+        outline: Long, what: Int, target: Long, x: Double, y: Double, width: Double, height: Double, moved: Moved, pressed: Pressed,
+    )
+    fun ks_outline_move(outline: Long, x: Double, y: Double, width: Double, height: Double)
+    fun ks_outline_stop_button(outline: Long, title: ByteArray)
+    fun ks_outline_close(outline: Long)
+
+    fun interface Moved : Callback {
+        fun invoke(outline: Long, x: Double, y: Double, width: Double, height: Double)
+    }
+    fun interface Pressed : Callback {
+        fun invoke(outline: Long)
+    }
     fun interface Format : Callback {
         fun invoke(session: Long, width: Int, height: Int, sps: Pointer, spsLength: Int, pps: Pointer, ppsLength: Int)
     }

@@ -5,6 +5,8 @@ import com.ks.beam.core.MediaServer
 import com.ks.beam.core.Renderer
 import com.ks.beam.core.soapCall
 import java.net.InetSocketAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** How a renderer can show this device's screen (specs/live.md, section 1). */
@@ -53,8 +55,12 @@ class LiveCast(
     private val onEnd: (LiveResult) -> Unit = {},
     private val serverFor: (Renderer) -> MediaServer = { MediaServer(MediaServer.localAddressFor(it.host)) },
     private val noPlayerMs: Long = 15_000,
+    /** Called once, on some thread, when the first picture of the screen is on its way to the TV. */
+    private val onShown: () -> Unit = {},
 ) : AutoCloseable {
     private val over = AtomicBoolean()
+    private val shown = AtomicBoolean()
+    private val closed = CountDownLatch(1)
     @Volatile private var capture: LiveCapture? = null
     @Volatile private var route: LiveRoute? = null
     @Volatile private var cast: Cast? = null
@@ -72,6 +78,9 @@ class LiveCast(
     fun move(area: LiveArea) { capture?.move(area) }
 
     override fun close() = end(LiveResult.Stopped)
+
+    /** Waits until everything has stopped and the TV was told, at most [ms]; for what comes next on that TV. */
+    fun awaitClosed(ms: Long) { closed.await(ms, TimeUnit.MILLISECONDS) }
 
     private fun quick() {
         val port = renderer.livePort
@@ -106,6 +115,10 @@ class LiveCast(
     private fun capture(to: LiveRoute) {
         // The capture's own end (its window was closed) ends the cast on either way.
         val sink = object : LiveSink by to {
+            override fun frame(annexB: ByteArray, ptsUs: Long, key: Boolean) {
+                to.frame(annexB, ptsUs, key)
+                if (!over.get() && shown.compareAndSet(false, true)) onShown()
+            }
             override fun ended(reason: LiveEnd) { to.ended(reason); end(LiveResult.of(reason)) }
         }
         val running = try {
@@ -123,8 +136,9 @@ class LiveCast(
         if (!over.compareAndSet(false, true)) return
         background("ks-beam-live-end") {
             runCatching { capture?.close() }
-            route?.close()
-            cast?.close()
+            runCatching { route?.close() }
+            runCatching { cast?.close() }
+            closed.countDown()
         }
         onEnd(result)
     }

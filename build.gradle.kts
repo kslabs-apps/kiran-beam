@@ -85,6 +85,7 @@ subprojects {
                 buildTypes.getByName("debug") {
                     applicationIdSuffix = ".dev"
                 }
+                sourceSets.getByName("debug").manifest.srcFile(rootProject.file("shared/src/androidDev/AndroidManifest.xml"))
             }
             // `-Pks.beam.r8debug=true` shrinks the debug build the same way, so emulator tests (which
             // need the debug-only test hooks) run the code R8 leaves in a release.

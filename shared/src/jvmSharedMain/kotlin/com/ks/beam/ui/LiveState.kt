@@ -1,0 +1,335 @@
+package com.ks.beam.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.ks.beam.core.Renderer
+import com.ks.beam.core.live.DevOnlyCodePairing
+import com.ks.beam.core.live.LiveArea
+import com.ks.beam.core.live.LiveCast
+import com.ks.beam.core.live.LivePairing
+import com.ks.beam.core.live.LiveResult
+import com.ks.beam.core.live.LiveWay
+import com.ks.beam.core.live.LiveWhat
+import com.ks.beam.core.live.LiveWindow
+import com.ks.beam.core.live.ScreenSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** What a platform adds so that its screen can be shown on the TV (specs/live.md, section 5). */
+interface LiveScreens {
+    /** Reads the screen. Asked for only after the entry was opened, and never on the interface's thread. */
+    val source: ScreenSource
+    /** The size of [display] in points. */
+    fun size(display: Long): LiveSize
+    /** Draws the orange outline around [what]; it is never in the picture the TV gets. */
+    fun outline(what: LiveWhat, onMoved: (LiveArea) -> Unit, onStop: () -> Unit): LiveOutline
+    fun openPermissionSettings()
+    /** Keeps the computer and its display awake until closed. */
+    fun keepAwake(): AutoCloseable
+    /** The name the TV shows for this computer. Not for the interface's thread. */
+    fun deviceName(): String
+}
+
+data class LiveSize(val width: Double, val height: Double)
+
+interface LiveOutline : AutoCloseable {
+    fun move(area: LiveArea)
+    /** Adds the stop button that stays on screen while the TV shows something. */
+    fun stopButton(label: String)
+}
+
+enum class LiveChoice { Window, Part, Whole, SecondScreen }
+
+enum class LivePhase {
+    Choosing,
+    /** Start was tapped without the Screen Recording permission: says why, before the system asks. */
+    Permission,
+    /** The system has asked, now or earlier. */
+    PermissionAsked,
+    Starting,
+    Showing,
+}
+
+/** Whether a second screen can be had with this TV. */
+enum class SecondScreen { Offered, TooLate, NotOnThisComputer }
+
+/**
+ * "Show on the TV": what the user chose, and the one showing that runs. Read and called on the
+ * interface's thread; slow work runs on Dispatchers.IO. [makeWay] ends a running cast and gives what
+ * to wait for (blocking) before the TV may be asked for something new.
+ */
+class LiveState(
+    private val screens: LiveScreens,
+    private val scope: CoroutineScope,
+    private val makeWay: () -> (Renderer) -> Unit = { {} },
+    private val onStarted: (Renderer) -> Unit = {},
+    private val quickAllowed: Boolean = DevOnlyCodePairing.allowed,
+    private val pairing: (String) -> LivePairing? = DevOnlyCodePairing::create,
+) {
+    /** The TV the entry was opened for; null while it is closed. */
+    var tv by mutableStateOf<Renderer?>(null); private set
+    var phase by mutableStateOf(LivePhase.Choosing); private set
+    /** Null while the TV is asked. */
+    var way by mutableStateOf<LiveWay?>(null); private set
+    var second by mutableStateOf(SecondScreen.NotOnThisComputer); private set
+    var choice by mutableStateOf(LiveChoice.Window); private set
+    /** The windows that can be shown; null until they are known (never without the permission). */
+    var windows by mutableStateOf<List<LiveWindow>?>(null); private set
+    var window by mutableStateOf<LiveWindow?>(null)
+    /** False when the system does not let us read the screen; null until it was asked. */
+    var permitted by mutableStateOf<Boolean?>(null); private set
+    var displays by mutableStateOf(emptyList<Long>()); private set
+    var display by mutableStateOf<Long?>(null); private set
+    /** The part to show, in points of [display]. */
+    var area by mutableStateOf<LiveArea?>(null); private set
+    var code by mutableStateOf(""); private set
+    /** The connection is lost just now and tried again. */
+    var lost by mutableStateOf(false); private set
+    /** The movable frame of [LiveChoice.Part] is on the screen. */
+    var frameShown by mutableStateOf(false); private set
+    /** Why the last showing ended. */
+    var result by mutableStateOf<LiveResult?>(null); private set
+
+    /** The outline's stop button, in the interface's language. */
+    var stopLabel: String = ""
+
+    val busy: Boolean get() = phase == LivePhase.Starting || phase == LivePhase.Showing
+    val needsCode: Boolean get() = way == LiveWay.Quick
+    val canStart: Boolean
+        get() = phase == LivePhase.Choosing && permitted != null && (way == LiveWay.Quick || way == LiveWay.Slow) &&
+            (!needsCode || code.length == CODE_DIGITS) &&
+            when (choice) {
+                // Without the permission there is no list yet: Start then explains it first.
+                LiveChoice.Window -> window != null || permitted == false
+                LiveChoice.Part, LiveChoice.Whole -> display != null
+                LiveChoice.SecondScreen -> second == SecondScreen.Offered
+            }
+
+    private var cast: LiveCast? = null
+    /** The showing that ended last; the TV may not have been told yet. */
+    private var closing: LiveCast? = null
+    private var outline: LiveOutline? = null
+        set(value) { field = value; frameShown = value != null && choice == LiveChoice.Part }
+    private var awake: AutoCloseable? = null
+    /** Counts starts, stops and openings, so that a late answer changes nothing. */
+    private var turn = 0
+
+    /** Opens the entry for [renderer]. Only now anything of the screen capture is loaded. */
+    fun open(renderer: Renderer) {
+        if (busy) return
+        val mine = ++turn
+        tv = renderer
+        phase = LivePhase.Choosing
+        result = null
+        way = null
+        code = ""
+        choice = LiveChoice.Window
+        scope.launch {
+            val found = withContext(Dispatchers.IO) { runCatching { screens.source.displays() }.getOrDefault(emptyList()) }
+            if (mine != turn) return@launch
+            displays = found
+            if (display !in found) { display = found.firstOrNull(); area = null }
+            if (area == null) area = display?.let { firstPart(screens.size(it)) }
+            loadWindows()
+        }
+        scope.launch {
+            val (asked, can) = withContext(Dispatchers.IO) {
+                LiveWay.of(renderer, quickAllowed) to runCatching { screens.source.canAddScreen() }.getOrDefault(false)
+            }
+            if (mine != turn) return@launch
+            way = asked
+            second = if (!can) SecondScreen.NotOnThisComputer else if (asked == LiveWay.Quick) SecondScreen.Offered else SecondScreen.TooLate
+        }
+    }
+
+    /** Back to the list of TVs. */
+    fun leave() {
+        if (busy) return
+        turn++
+        hideOutline()
+        tv = null
+        result = null
+    }
+
+    fun choose(to: LiveChoice) {
+        if (busy || (to == LiveChoice.SecondScreen && second != SecondScreen.Offered)) return
+        choice = to
+        result = null
+        if (to == LiveChoice.Part) showFrame() else hideOutline()
+    }
+
+    fun chooseDisplay(to: Long) {
+        if (busy || to == display || to !in displays) return
+        display = to
+        area = firstPart(screens.size(to))
+        hideOutline()
+        if (choice == LiveChoice.Part) showFrame()
+    }
+
+    fun typeCode(text: String) { code = text.filter { it in '0'..'9' }.take(CODE_DIGITS) }
+
+    /** Reads the list of windows again: some open and close while the entry is open. */
+    fun refreshWindows() { scope.launch { loadWindows() } }
+
+    private suspend fun loadWindows() {
+        val (allowed, list) = withContext(Dispatchers.IO) {
+            runCatching { screens.source.permitted() }.getOrDefault(false).let { ok ->
+                ok to if (ok) runCatching { screens.source.windows() }.getOrDefault(emptyList()) else null
+            }
+        }
+        permitted = allowed
+        windows = list
+        if (!busy) window = list?.firstOrNull { it.id == window?.id }
+    }
+
+    /** Moves (and resizes) the part, by the keyboard: [dx] and [dy] move it, [dw] and [dh] make it larger. */
+    fun nudge(dx: Double = 0.0, dy: Double = 0.0, dw: Double = 0.0, dh: Double = 0.0) {
+        val a = area ?: return
+        val size = screens.size(display ?: return)
+        val b = LiveArea(a.x + dx, a.y + dy, a.width + dw, a.height + dh).inside(size)
+        outline?.move(b)
+        moved(b)
+    }
+
+    private fun moved(to: LiveArea) {
+        area = to
+        if (busy) cast?.move(to)
+    }
+
+    fun start() {
+        if (!canStart) return
+        val mine = ++turn
+        result = null
+        scope.launch {
+            // Asked again: it can be taken back in the system's settings at any time.
+            val ok = withContext(Dispatchers.IO) { runCatching { screens.source.permitted() }.getOrDefault(false) }
+            if (mine != turn) return@launch
+            permitted = ok
+            if (ok) begin() else phase = LivePhase.Permission
+        }
+    }
+
+    /** The user has read why: now the system's question may come. */
+    fun askPermission() {
+        if (phase != LivePhase.Permission) return
+        phase = LivePhase.PermissionAsked
+        scope.launch(Dispatchers.IO) { runCatching { screens.source.askPermission() } }
+    }
+
+    fun openPermissionSettings() = screens.openPermissionSettings()
+
+    /** The way on after "Don't Allow", and after allowing it: back to the choices. */
+    fun leavePermission() {
+        if (phase != LivePhase.Permission && phase != LivePhase.PermissionAsked) return
+        phase = LivePhase.Choosing
+        refreshWindows()
+    }
+
+    private fun begin() {
+        val renderer = tv ?: return
+        val by = way ?: return
+        val what = when (choice) {
+            LiveChoice.Window -> LiveWhat.Window(window?.id ?: return refreshWindows())
+            LiveChoice.Part -> LiveWhat.Part(display ?: return, area ?: return)
+            LiveChoice.Whole -> LiveWhat.Whole(display ?: return)
+            LiveChoice.SecondScreen -> LiveWhat.SecondScreen(1920, 1080)
+        }
+        val mine = ++turn
+        phase = LivePhase.Starting
+        lost = false
+        if (choice == LiveChoice.Part) showFrame()
+        val wait = makeWay() // never a cast and a showing at once
+        val before = closing
+        awake = runCatching { screens.keepAwake() }.getOrNull()
+        scope.launch {
+            val c = withContext(Dispatchers.IO) {
+                before?.awaitClosed(WAIT_MS)
+                wait(renderer)
+                LiveCast(
+                    renderer, screens.source, what, by, screens.deviceName(), if (by == LiveWay.Quick) pairing(code) else null,
+                    onLost = { now -> scope.launch { if (mine == turn) lost = now } },
+                    onEnd = { why -> scope.launch { if (mine == turn) finish(why) } },
+                    onShown = { scope.launch { if (mine == turn) shown(what) } },
+                )
+            }
+            if (mine != turn) return@launch // stopped before anything began
+            cast = c
+            onStarted(renderer)
+            c.start()
+        }
+    }
+
+    private fun shown(what: LiveWhat) {
+        phase = LivePhase.Showing
+        if (what is LiveWhat.Part) area?.let { cast?.move(it) } // moved while the TV was asked
+        val o = outline ?: runCatching { screens.outline(what, ::fromOutline) { scope.launch { stop() } } }.getOrNull()
+        outline = o
+        o?.stopButton(stopLabel)
+    }
+
+    /** Ends the showing, or the one that is starting. Also while the interface goes away. */
+    fun stop() {
+        if (!busy) return
+        turn++
+        finish(LiveResult.Stopped)
+    }
+
+    /** Waits up to [ms] for the last showing to be over at the TV; blocking. */
+    fun awaitStopped(ms: Long = WAIT_MS) { closing?.awaitClosed(ms) }
+
+    private fun finish(why: LiveResult) {
+        cast?.let { it.close(); closing = it }
+        cast = null
+        hideOutline()
+        awake?.close()
+        awake = null
+        lost = false
+        phase = LivePhase.Choosing
+        result = why
+        if (why == LiveResult.WrongCode) code = "" // the TV may show a new one
+        refreshWindows()
+    }
+
+    /** For a file that is cast now: the showing ends and the entry closes. */
+    fun giveWay() {
+        stop()
+        leave()
+    }
+
+    private fun showFrame() {
+        if (outline != null) return
+        val what = LiveWhat.Part(display ?: return, area ?: return)
+        outline = runCatching { screens.outline(what, ::fromOutline) { scope.launch { stop() } } }.getOrNull()
+    }
+
+    private fun fromOutline(to: LiveArea) { scope.launch { if (outline != null) moved(to) } }
+
+    private fun hideOutline() {
+        outline?.close()
+        outline = null
+    }
+
+    companion object {
+        const val CODE_DIGITS = 6
+        private const val WAIT_MS = 3000L
+        /** Smaller than this nothing can be read on a TV. */
+        const val LEAST_WIDTH = 160.0
+        const val LEAST_HEIGHT = 90.0
+
+        /** In the middle, in the TV's shape, so that nothing is cut off by black bars. */
+        internal fun firstPart(size: LiveSize): LiveArea {
+            val w = minOf(size.width * 0.6, size.height * 0.6 * 16 / 9)
+            val h = w * 9 / 16
+            return LiveArea((size.width - w) / 2, (size.height - h) / 2, w, h).inside(size)
+        }
+
+        internal fun LiveArea.inside(size: LiveSize): LiveArea {
+            val w = width.coerceIn(minOf(LEAST_WIDTH, size.width), size.width)
+            val h = height.coerceIn(minOf(LEAST_HEIGHT, size.height), size.height)
+            return LiveArea(x.coerceIn(0.0, size.width - w), y.coerceIn(0.0, size.height - h), w, h)
+        }
+    }
+}

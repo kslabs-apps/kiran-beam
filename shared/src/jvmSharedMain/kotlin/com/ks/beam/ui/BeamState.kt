@@ -11,6 +11,8 @@ import com.ks.beam.core.Position
 import com.ks.beam.core.Renderer
 import com.ks.beam.core.RendererFinder
 import com.ks.beam.core.UpnpException
+import com.ks.beam.core.live.DevOnlyCodePairing
+import com.ks.beam.core.live.LivePairing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +45,8 @@ class BeamState(
     private val explainAfterMs: Long = 5_000L,
     /** Consecutive stopped-at-zero polls after the TV fetched a non-image file before treating it as unplayable. */
     private val refuseAfterStoppedPolls: Int = 3,
+    /** Tests only: takes the quick way of showing the screen as a DEV build does, with [pairing] from the typed code. */
+    pairing: ((String) -> LivePairing?)? = null,
 ) {
     var renderers by mutableStateOf(emptyList<Renderer>()); private set
     var searching by mutableStateOf(false); private set
@@ -72,6 +76,19 @@ class BeamState(
 
     var languageChoice by mutableStateOf(platform.settings.languageChoice()); private set
     val language: String get() = resolveLanguage(languageChoice, platform.systemLanguages)
+
+    /** "Show on the TV"; null where the platform can't read its screen. A cast and a showing never both run. */
+    val live: LiveState? = platform.live?.let { screens ->
+        LiveState(screens, scope, makeWay = ::makeWay, onStarted = { platform.settings.remember(it) },
+            quickAllowed = DevOnlyCodePairing.allowed || pairing != null, pairing = pairing ?: DevOnlyCodePairing::create)
+    }
+
+    /** Stops a cast for a showing; the answer waits (blocking) until its TV has been told. */
+    private fun makeWay(): (Renderer) -> Unit {
+        stopCast()
+        val before = stopping.toMap()
+        return { tv -> before[tv.id]?.let { it.cast.followed = true; it.thread.join(3000) } }
+    }
 
     private var poll: Job? = null
     private var lock: CastLock? = null
@@ -149,7 +166,7 @@ class BeamState(
             } finally {
                 searching = false
                 // Drop devices that no longer answer, but keep the one being cast to.
-                renderers = renderers.filter { r -> found.any { it.id == r.id } || r.id == cast?.renderer?.id }
+                renderers = renderers.filter { r -> found.any { it.id == r.id } || r.id == cast?.renderer?.id || r.id == live?.tv?.id }
                 if (selected != null && renderers.none { it.id == selected?.id }) selected = null
                 if (selected == null && renderers.size == 1) selected = renderers.first()
                 nothingFound = renderers.isEmpty()
@@ -218,6 +235,7 @@ class BeamState(
             return
         }
         pendingMedia = null
+        live?.giveWay()
         // A cast is told to stop on its own thread. On the same TV the new one waits for that, also when
         // the user stopped it just before, or the "stop" could arrive after the new file and stop it.
         val replaced = stopCast(next = renderer)
@@ -237,6 +255,7 @@ class BeamState(
             try {
                 val c = withContext(Dispatchers.IO) {
                     previous?.thread?.join(3000)
+                    live?.awaitStopped()
                     Cast(renderer, media)
                 }
                 if (mine != turn) return@launch c.discard()
@@ -314,8 +333,10 @@ class BeamState(
      */
     fun stopBeforeExit(waitMs: Long = 2000) {
         stopCast()
+        live?.stop()
         val end = System.nanoTime() + waitMs * 1_000_000
         stopping.values.forEach { it.thread.join(((end - System.nanoTime()) / 1_000_000).coerceAtLeast(1)) }
+        live?.awaitStopped(((end - System.nanoTime()) / 1_000_000).coerceAtLeast(1))
     }
 
     /** Ends the running cast, or the one that is starting; [next] is the TV of the file that follows, if one does. */

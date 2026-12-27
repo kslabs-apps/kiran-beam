@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Added to the debug build of both Android apps only with -PksVariant=dev (root build.gradle.kts):
+     a DEV app (com.ks.beam.dev) stands beside the released one and must be told apart by its name. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application android:label="Kiran Beam DEV" tools:replace="android:label" />
+</manifest>

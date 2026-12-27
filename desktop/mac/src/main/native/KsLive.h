@@ -42,3 +42,20 @@ CGRect KsClamp(CGRect area, CGSize display, double scale);
 BOOL KsVirtualScreenAvailable(NSString *prefix);
 /// Adds a 1920 x 1080 screen at 60 Hz; nil when macOS refuses. It goes when the object is released.
 id KsVirtualScreenCreate(CGDirectDisplayID *display, dispatch_queue_t queue, void (^gone)(void));
+
+// ---- The orange outline (KsOutline.m). Rectangles are in points from the top left corner of the main display.
+
+typedef void (*KsMovedCallback)(int64_t outline, double x, double y, double width, double height);
+typedef void (*KsPressedCallback)(int64_t outline);
+
+/// Which edges a press at `p` drags along: a sum of these, or 0 to move the whole frame.
+typedef NS_OPTIONS(int32_t, KsEdges) { KsEdgeLeft = 1, KsEdgeRight = 2, KsEdgeTop = 4, KsEdgeBottom = 8 };
+KsEdges KsEdgesAt(CGPoint p, CGRect area);
+/// `area` after a drag of `edges` by `by`: inside `display`, never too small.
+CGRect KsDragged(CGRect area, KsEdges edges, CGSize by, CGRect display);
+/// The four thin windows around `area` (top, bottom, left, right). Nothing ever lies over the inside,
+/// so clicks there reach what is there. With a `display` they stay on it.
+void KsStrips(CGRect area, CGRect display, double thick, CGRect out[4]);
+void KsDrawStrip(CGContextRef c, CGRect strip, CGRect area, BOOL movable);
+/// Where the stop button goes: over the top right corner, else just inside; in the middle at the top for a whole screen.
+CGRect KsButtonPlace(CGRect area, CGSize size, CGRect display, BOOL whole);

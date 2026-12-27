@@ -23,7 +23,7 @@ val liveBuild by tasks.registering {
     doLast {
         val file = out.get().file("com/ks/beam/core/live/LiveBuild.kt").asFile
         file.parentFile.mkdirs()
-        file.writeText("package com.ks.beam.core.live\n\ninternal object LiveBuild { const val DEV_ONLY_CODE_PAIRING = $dev }\n")
+        file.writeText("package com.ks.beam.core.live\n\n/** Made by Gradle: true only with -PksVariant=dev. */\ninternal object LiveBuild {\n    const val DEV = $dev\n    const val DEV_ONLY_CODE_PAIRING = DEV\n}\n")
     }
 }
 if (devVariant) {
@@ -71,6 +71,7 @@ kotlin {
             dependencies {
                 implementation(kotlin("test"))
                 implementation(libs.kotlinx.coroutines.test)
+                implementation(compose.desktop.currentOs) // draws the interface into pictures, without a window
             }
         }
         androidMain.get().dependsOn(jvmSharedMain)
@@ -120,7 +121,7 @@ compose.resources {
 
 // The emulator cast test runs only when these point at a running receiver and a media file.
 tasks.withType<Test>().configureEach {
-    listOf("KS_BEAM_RENDERER", "KS_BEAM_MEDIA", "KS_BEAM_MEDIA_HOST", "KS_BEAM_HOLD_MS", "KS_BEAM_LIVE", "KS_BEAM_LIVE_CODE", "KS_BEAM_LIVE_RATE", "KS_BEAM_TS_OUT").forEach { name ->
+    listOf("KS_BEAM_RENDERER", "KS_BEAM_MEDIA", "KS_BEAM_MEDIA_HOST", "KS_BEAM_HOLD_MS", "KS_BEAM_LIVE", "KS_BEAM_LIVE_CODE", "KS_BEAM_LIVE_RATE", "KS_BEAM_TS_OUT", "KS_BEAM_SHOTS").forEach { name ->
         providers.environmentVariable(name).orNull?.let { environment(name, it) }
     }
 }

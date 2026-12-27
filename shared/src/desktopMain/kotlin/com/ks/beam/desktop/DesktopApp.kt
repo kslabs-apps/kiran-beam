@@ -26,17 +26,24 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.ks.beam.core.MediaSource
 import com.ks.beam.core.Mime
+import com.ks.beam.core.live.LiveBuild
+import com.ks.beam.resources.Res
+import com.ks.beam.resources.live_showing
+import com.ks.beam.resources.live_stop
 import com.ks.beam.ui.BeamApp
 import com.ks.beam.ui.BeamPlatform
 import com.ks.beam.ui.CastLock
 import com.ks.beam.ui.CastSession
+import com.ks.beam.ui.LiveScreens
 import com.ks.beam.ui.NetworkHelp
 import com.ks.beam.ui.SettingsStore
+import org.jetbrains.compose.resources.stringResource
 import java.awt.Desktop
 import java.awt.FileDialog
 import java.awt.Frame
@@ -56,7 +63,7 @@ class FileMediaSource(private val file: File) : MediaSource {
 }
 
 private class PrefsSettings : SettingsStore {
-    private val prefs = Preferences.userRoot().node("com/ks/beam")
+    private val prefs = Preferences.userRoot().node(if (LiveBuild.DEV) "com/ks/beam-dev" else "com/ks/beam")
     override fun getString(key: String): String? = prefs.get(key, null)
     override fun putString(key: String, value: String) {
         prefs.put(key, value)
@@ -69,6 +76,7 @@ private class DesktopPlatform(
     private val keepAwake: () -> AutoCloseable,
     override val networkHelp: NetworkHelp,
     private val mediaSession: (CastSession) -> CastLock?,
+    override val live: LiveScreens?,
 ) : BeamPlatform {
     override val settings: SettingsStore = PrefsSettings()
     override val extraRenderers: List<String> = listOfNotNull(System.getenv("KS_BEAM_RENDERER")?.takeIf { it.isNotBlank() })
@@ -77,8 +85,9 @@ private class DesktopPlatform(
     /** Stops a running cast before the updater quits the app for its installer. */
     var beforeQuit: () -> Unit = {}
 
-    // Not during the start-up check (CI): it makes no internet request.
-    override val updater = if (System.getenv("KS_BEAM_SMOKE_TEST").isNullOrBlank()) desktopUpdater(settings) { beforeQuit() } else null
+    // Not during the start-up check (CI): it makes no internet request. A DEV build stands beside the
+    // released app and must not install that one.
+    override val updater = if (!LiveBuild.DEV && System.getenv("KS_BEAM_SMOKE_TEST").isNullOrBlank()) desktopUpdater(settings) { beforeQuit() } else null
 
     override suspend fun pickMedia(): MediaSource? {
         // Runs on the Swing thread (Compose's main dispatcher); the modal dialog keeps events flowing.
@@ -151,6 +160,8 @@ class DesktopOptions(
     val onWindow: (ComposeWindow) -> Unit = {},
     /** The OS's menu bar (macOS). */
     val menuBar: (@Composable FrameWindowScope.(BeamState) -> Unit)? = null,
+    /** "Show on the TV" (macOS so far); null hides it. */
+    val live: LiveScreens? = null,
     /** Shortcuts the OS adds to the shared keys (Windows: Ctrl+O). */
     val extraKeys: (KeyEvent, BeamState) -> Boolean = { _, _ -> false },
 )
@@ -169,9 +180,12 @@ object OpenedFiles {
     suspend fun nextForTest(): File? = next()
 }
 
+/** "Kiran Beam DEV" for a DEV build, so nobody takes it for the released app. */
+val desktopAppName: String = if (LiveBuild.DEV) "Kiran Beam DEV" else "Kiran Beam"
+
 /** Starts the desktop app with what [options] adds for this OS. */
 fun runDesktopApp(options: DesktopOptions) {
-    val platform = DesktopPlatform(options.systemLanguages, options.keepAwake, options.networkHelp, options.mediaSession)
+    val platform = DesktopPlatform(options.systemLanguages, options.keepAwake, options.networkHelp, options.mediaSession, options.live)
     application {
         val state = rememberBeamState(platform)
         platform.beforeQuit = state::stopBeforeExit
@@ -183,9 +197,17 @@ fun runDesktopApp(options: DesktopOptions) {
                 }
             }
         }
+        // In the system's menu bar while the screen is shown, so the stop is there in every app.
+        val live = state.live
+        val icon = appIcon
+        if (live != null && icon != null && live.busy) platform.ProvideLanguage(state.language) {
+            Tray(icon = icon, tooltip = stringResource(Res.string.live_showing, live.tv?.name.orEmpty()), menu = {
+                Item(stringResource(Res.string.live_stop), onClick = live::stop)
+            })
+        }
         Window(
             onCloseRequest = { state.stopBeforeExit(); exitApplication() },
-            title = "Kiran Beam",
+            title = desktopAppName,
             // KS Beam's own icon in the title bar and the taskbar (never the Kotlin logo).
             icon = appIcon,
             state = rememberWindowState(size = DpSize(560.dp, 680.dp)),

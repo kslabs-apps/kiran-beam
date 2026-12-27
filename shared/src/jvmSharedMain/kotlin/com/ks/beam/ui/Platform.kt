@@ -50,6 +50,9 @@ interface BeamPlatform {
      */
     fun castLock(session: CastSession): CastLock = CastLock.None
 
+    /** "Show on the TV" (specs/live.md); null hides it. */
+    val live: LiveScreens? get() = null
+
     /** KS Beam's updates from its GitHub releases (the "App updates" section); null in tests. */
     val updater: com.ks.beam.update.UpdateService? get() = null
 

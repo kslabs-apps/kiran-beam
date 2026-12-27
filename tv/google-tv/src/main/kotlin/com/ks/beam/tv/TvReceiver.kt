@@ -10,8 +10,10 @@ import com.ks.beam.core.receiver.PlaybackTarget
 import com.ks.beam.core.receiver.Receiver
 import java.util.UUID
 
-/** The name senders show for this TV: its device name from Settings, else the model. */
-fun tvName(context: Context): String =
+/** The name senders show for this TV: its device name from Settings, else the model. A DEV app says so, beside the released one. */
+fun tvName(context: Context): String = deviceName(context) + if (context.packageName.endsWith(".dev")) " (DEV)" else ""
+
+private fun deviceName(context: Context): String =
     runCatching { Settings.Global.getString(context.contentResolver, "device_name") }.getOrNull()
         ?.takeIf { it.isNotBlank() } ?: Build.MODEL
 

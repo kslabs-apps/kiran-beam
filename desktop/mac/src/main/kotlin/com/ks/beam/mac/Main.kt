@@ -7,11 +7,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.MenuBar
 import com.ks.beam.desktop.DesktopOptions
 import com.ks.beam.desktop.OpenedFiles
+import com.ks.beam.desktop.desktopAppName
 import com.ks.beam.desktop.runDesktopApp
 import com.ks.beam.resources.Res
 import com.ks.beam.resources.cast_seek_back
 import com.ks.beam.resources.cast_seek_forward
 import com.ks.beam.resources.cast_stop
+import com.ks.beam.resources.live_stop
 import com.ks.beam.resources.menu_file
 import com.ks.beam.resources.menu_github
 import com.ks.beam.resources.menu_help
@@ -34,7 +36,7 @@ import java.util.concurrent.TimeUnit
  */
 fun main() {
     System.setProperty("apple.laf.useScreenMenuBar", "true")
-    System.setProperty("apple.awt.application.name", "Kiran Beam")
+    System.setProperty("apple.awt.application.name", desktopAppName)
     // Set before the window opens, so a file that launched the app is not missed.
     runCatching {
         if (Desktop.getDesktop().isSupported(Desktop.Action.APP_OPEN_FILE)) {
@@ -46,6 +48,7 @@ fun main() {
             systemLanguages = preferredLanguages(),
             keepAwake = { keepAwake("Kiran Beam is casting to a TV") },
             mediaSession = NowPlaying::lock,
+            live = MacLiveScreens(),
             networkHelp = NetworkHelp.MacLocalNetwork,
             // The traffic lights sit over the content; keep it below them.
             contentPadding = PaddingValues(top = 28.dp),
@@ -67,7 +70,12 @@ fun main() {
                         Item(stringResource(Res.string.cast_seek_back) + "    ←", enabled = casting, onClick = { state.seekBy(-10) })
                         Item(stringResource(Res.string.cast_seek_forward) + "    →", enabled = casting, onClick = { state.seekBy(10) })
                         Separator()
-                        Item(stringResource(Res.string.cast_stop), shortcut = KeyShortcut(Key.Period, meta = true), enabled = casting, onClick = state::stop)
+                        val live = state.live?.takeIf { it.busy }
+                        Item(
+                            stringResource(if (live != null) Res.string.live_stop else Res.string.cast_stop),
+                            shortcut = KeyShortcut(Key.Period, meta = true), enabled = casting || live != null,
+                            onClick = { if (live != null) live.stop() else state.stop() },
+                        )
                     }
                     Menu(stringResource(Res.string.menu_window)) {
                         Item(stringResource(Res.string.menu_minimize), shortcut = KeyShortcut(Key.M, meta = true), onClick = { window.isMinimized = true })

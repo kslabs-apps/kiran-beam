@@ -29,7 +29,7 @@ abstract class LiveLibraryTask @Inject constructor(private val exec: ExecOperati
     @TaskAction fun build() {
         val dir = File(outputDir.get().asFile, "macos-arm64").apply { mkdirs() }
         if (!appleSilicon.get()) return
-        val frameworks = listOf("Foundation", "CoreGraphics", "CoreMedia", "CoreVideo", "ImageIO", "ScreenCaptureKit", "VideoToolbox")
+        val frameworks = listOf("AppKit", "Foundation", "CoreGraphics", "CoreMedia", "CoreVideo", "ImageIO", "ScreenCaptureKit", "VideoToolbox")
         val out = File(dir, "libkslive.dylib").path
         // The linker signs it (Apple silicon runs only signed code); packaging signs it again with the app.
         exec.exec {
@@ -75,6 +75,17 @@ tasks.register("liveTryClasspath") {
 val versionName = (rootProject.extra["appVersionName"] as String).substringBefore('-')
 val installerVersion = versionName.takeIf { (it.substringBefore('.').toIntOrNull() ?: 0) >= 1 } ?: "1.0.0"
 
+// A DEV app (-PksVariant=dev) has its own name, id and settings and stands beside the released one.
+// It is made with createDistributable: shared/build.gradle.kts refuses every release task with that switch.
+val devVariant = providers.gradleProperty("ksVariant").orNull?.trim() == "dev"
+val macAppName = if (devVariant) "Kiran Beam DEV" else "Kiran Beam"
+val macBundleId = if (devVariant) "com.ks.beam.dev" else "com.ks.beam"
+// For the check that a release keeps its id: ./gradlew -q :desktop:mac:printMacIdentity
+tasks.register("printMacIdentity") {
+    val identity = "$macBundleId | $macAppName | $installerVersion"
+    doLast { println(identity) }
+}
+
 compose.desktop {
     application {
         mainClass = "com.ks.beam.mac.MainKt"
@@ -89,7 +100,7 @@ compose.desktop {
         )
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)
-            packageName = "Kiran Beam"
+            packageName = macAppName
             packageVersion = installerVersion // not "packageVersion = packageVersion": that names this block's own, unset property
             description = "Kiran Beam: cast to TVs and projectors"
             vendor = "KS Labs"
@@ -98,7 +109,7 @@ compose.desktop {
             macOS {
                 // KS Beam's own icon for the .app, the .dmg and the Dock (never the Kotlin logo).
                 iconFile.set(project.file("icon.icns"))
-                bundleID = "com.ks.beam"
+                bundleID = macBundleId
                 appCategory = "public.app-category.utilities"
                 // macOS 15+ asks before an app reaches the local network; this is the reason shown.
                 // The document types put KS Beam in Finder's "Open With" for the formats it casts, as

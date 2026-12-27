@@ -101,6 +101,8 @@ import com.ks.beam.resources.error_format
 import com.ks.beam.resources.error_no_response
 import com.ks.beam.resources.error_refused
 import com.ks.beam.resources.error_unreadable
+import com.ks.beam.resources.live_show
+import com.ks.beam.resources.live_stop
 import org.jetbrains.compose.resources.stringResource
 
 private val Accent = Color(0xFF7C5CFF)
@@ -128,7 +130,7 @@ fun BeamApp(
 ) {
     LaunchedEffect(Unit) { state.search() }
     // The cast ends with the interface (window closed, app swiped away), releasing its lock.
-    DisposableEffect(state) { onDispose { state.stop() } }
+    DisposableEffect(state) { onDispose { state.stop(); state.live?.giveWay() } }
 
     MaterialTheme(colorScheme = platform.colorScheme() ?: BeamColors) {
         platform.ProvideLanguage(state.language) {
@@ -142,13 +144,15 @@ fun BeamApp(
                 stop = stringResource(Res.string.cast_stop),
                 channel = stringResource(Res.string.cast_channel),
             )
-            SideEffect { state.labels = labels }
+            val stopShowing = stringResource(Res.string.live_stop)
+            SideEffect { state.labels = labels; state.live?.stopLabel = stopShowing }
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 BoxWithConstraints(
                     Modifier.fillMaxSize().safeDrawingPadding().padding(contentPadding),
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     val cast = state.cast
+                    val live = state.live?.takeIf { it.tv != null }
                     // A wide window (a desktop, a tablet) keeps the TVs beside the cast controls.
                     val twoPanes = maxWidth >= 840.dp && cast != null
                     Column(Modifier.widthIn(max = if (twoPanes) 1200.dp else 720.dp).fillMaxSize().padding(20.dp)) {
@@ -156,7 +160,9 @@ fun BeamApp(
                         Spacer(Modifier.height(16.dp))
                         platform.updater?.let { UpdateNotice(it, Modifier.padding(bottom = 16.dp)) }
                         state.error?.let { ErrorBanner(it) { state.error = null } }
-                        if (twoPanes && cast != null) {
+                        if (live != null) {
+                            LivePanel(live)
+                        } else if (twoPanes && cast != null) {
                             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                                 Column(Modifier.weight(1f)) { DevicePanel(state) }
                                 Column(Modifier.weight(1f)) { CastPanel(state, cast.renderer, cast.media.name) }
@@ -186,8 +192,10 @@ fun rememberBeamState(platform: BeamPlatform): BeamState {
  * Only while casting.
  */
 fun BeamState.handleKey(event: KeyEvent): Boolean {
-    if (cast == null || event.type != KeyEventType.KeyDown) return false
+    if (event.type != KeyEventType.KeyDown) return false
     if (event.isCtrlPressed || event.isMetaPressed || event.isAltPressed) return false
+    if (live?.busy == true && event.key == Key.Escape) { live.stop(); return true }
+    if (cast == null) return false
     when (event.key) {
         Key.Spacebar -> togglePlay()
         Key.DirectionLeft -> seekBy(-10)
@@ -290,6 +298,14 @@ private fun ColumnScope.DevicePanel(state: BeamState) {
         } else {
             Text(stringResource(Res.string.cast_choose_file))
         }
+    }
+    state.live?.let { live ->
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = { state.selected?.let(live::open) },
+            enabled = state.selected != null && !state.starting,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+        ) { Text(stringResource(Res.string.live_show)) }
     }
 }
 

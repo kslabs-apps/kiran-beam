@@ -7,12 +7,13 @@ import com.sun.jna.ptr.IntByReference
 
 /**
  * Keeps the Mac from idle sleep while a cast runs: the TV reads the file from this Mac, so sleep
- * would stop the film (specs/plan-per-platform.md, step 2). The display may still sleep. An IOKit
+ * would stop the film (specs/plan-per-platform.md, step 2). The display may still sleep, unless
+ * [display] is set: a screen that is shown on the TV must stay on. An IOKit
  * power assertion, called through JNA; released when the cast ends or the app quits.
  */
-internal fun keepAwake(reason: String): AutoCloseable {
+internal fun keepAwake(reason: String, display: Boolean = false): AutoCloseable {
     val id = runCatching {
-        val type = CoreFoundation.lib.CFStringCreateWithCString(null, "PreventUserIdleSystemSleep", UTF8)
+        val type = CoreFoundation.lib.CFStringCreateWithCString(null, if (display) "PreventUserIdleDisplaySleep" else "PreventUserIdleSystemSleep", UTF8)
         val name = CoreFoundation.lib.CFStringCreateWithCString(null, reason, UTF8)
         try {
             val out = IntByReference()
