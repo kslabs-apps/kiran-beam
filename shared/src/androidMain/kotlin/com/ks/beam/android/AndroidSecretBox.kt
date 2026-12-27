@@ -2,13 +2,18 @@ package com.ks.beam.android
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import com.ks.beam.core.live.LivePairingStore
 import com.ks.beam.core.live.SecretBox
+import com.ks.beam.core.live.UnopenableStoreException
+import com.ks.beam.core.live.classifyKeystoreUnwrapError
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -30,6 +35,26 @@ object AndroidSecretBox {
     fun openStore(context: Context): LivePairingStore =
         LivePairingStore(File(context.applicationContext.filesDir, "live-pairing.enc"), KeystoreBox())
 
+    /**
+     * Classifies Android Keystore unwrap failures so only permanently unopenable files are moved
+     * aside to `.old`; every other Keystore/provider error stays a transient [IOException] so
+     * existing pairings are preserved for retry.
+     */
+    internal fun classifyUnwrapError(error: Throwable): IOException =
+        classifyKeystoreUnwrapError(
+            error = error,
+            isInvalidatedKey = error is KeyPermanentlyInvalidatedException,
+        )
+
+    internal fun checkEnvelope(sealed: ByteArray) {
+        if (sealed.size < 1 + IV_BYTES + TAG_BITS / 8 || sealed[0] != FORMAT) {
+            throw UnopenableStoreException("Not a wrapped secret")
+        }
+    }
+
+    internal fun requireKey(key: SecretKey?): SecretKey =
+        key ?: throw UnopenableStoreException("Device key is missing")
+
     private class KeystoreBox : SecretBox {
         override fun wrap(plain: ByteArray): ByteArray {
             val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -42,14 +67,26 @@ object AndroidSecretBox {
         }
 
         override fun unwrap(sealed: ByteArray): ByteArray {
-            if (sealed.size < 1 + IV_BYTES + TAG_BITS / 8 || sealed[0] != FORMAT) {
-                throw GeneralSecurityException("Not a wrapped secret")
+            checkEnvelope(sealed)
+            val key = try {
+                requireKey(existingKey())
+            } catch (e: UnopenableStoreException) {
+                throw e
+            } catch (e: GeneralSecurityException) {
+                throw classifyUnwrapError(e)
+            } catch (e: ProviderException) {
+                throw classifyUnwrapError(e)
             }
-            val key = existingKey() ?: throw GeneralSecurityException("Device key is missing")
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, sealed, 1, IV_BYTES))
-            cipher.updateAAD(AAD)
-            return cipher.doFinal(sealed, 1 + IV_BYTES, sealed.size - 1 - IV_BYTES)
+            return try {
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, sealed, 1, IV_BYTES))
+                cipher.updateAAD(AAD)
+                cipher.doFinal(sealed, 1 + IV_BYTES, sealed.size - 1 - IV_BYTES)
+            } catch (e: GeneralSecurityException) {
+                throw classifyUnwrapError(e)
+            } catch (e: ProviderException) {
+                throw classifyUnwrapError(e)
+            }
         }
 
         private fun existingKey(): SecretKey? {

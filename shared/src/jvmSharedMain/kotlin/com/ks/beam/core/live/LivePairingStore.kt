@@ -16,9 +16,24 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.GeneralSecurityException
+import javax.crypto.AEADBadTagException
 
 /** Thrown when a pairing file or its master key is permanently missing, wrong, or damaged. */
 class UnopenableStoreException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/**
+ * Classifies Android Keystore unwrap failures so only permanently unopenable files are moved aside
+ * to `.old`; every other Keystore/provider error stays a transient [IOException].
+ */
+fun classifyKeystoreUnwrapError(
+    error: Throwable,
+    isInvalidatedKey: Boolean = error::class.java.name == "android.security.keystore.KeyPermanentlyInvalidatedException",
+): IOException = when {
+    error is UnopenableStoreException -> error
+    error is AEADBadTagException || isInvalidatedKey ->
+        UnopenableStoreException(error.message ?: "Pairing store cannot be opened", error)
+    else -> IOException("Pairing store temporarily unavailable", error)
+}
 
 /** OS-backed encryption envelope (Keychain, DPAPI, Android Keystore) for live pairing secrets. */
 interface SecretBox {
