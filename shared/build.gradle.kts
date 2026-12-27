@@ -10,6 +10,29 @@ plugins {
     alias(libs.plugins.android.kmp.library)
 }
 
+// ---- DEV-only code pairing of the live screen (specs/live.md, section 2) -------------------------
+// A constant in the code, so nothing can turn it on at run time: true only with -PksVariant=dev, and
+// no release task runs with that (the Android apps' own guard is in the root build.gradle.kts).
+val devVariant = providers.gradleProperty("ksVariant").orNull?.trim() == "dev"
+val liveBuild by tasks.registering {
+    description = "Writes LiveBuild.kt: whether this is a DEV build."
+    val out = layout.buildDirectory.dir("generated/liveBuild/kotlin")
+    val dev = devVariant
+    inputs.property("dev", dev)
+    outputs.dir(out)
+    doLast {
+        val file = out.get().file("com/ks/beam/core/live/LiveBuild.kt").asFile
+        file.parentFile.mkdirs()
+        file.writeText("package com.ks.beam.core.live\n\ninternal object LiveBuild { const val DEV_ONLY_CODE_PAIRING = $dev }\n")
+    }
+}
+if (devVariant) {
+    gradle.taskGraph.whenReady {
+        val release = allTasks.filter { it.project.path.startsWith(":desktop") && it.name.contains("release", ignoreCase = true) }
+        if (release.isNotEmpty()) throw GradleException("Refusing to run ${release.map { it.path }} with -PksVariant=dev.")
+    }
+}
+
 kotlin {
     jvmToolchain(17)
 
@@ -36,6 +59,7 @@ kotlin {
         }
         val jvmSharedMain by creating {
             dependsOn(commonMain.get())
+            kotlin.srcDir(liveBuild)
             // ks-utility's update decisions (versions, the right file, checksums): KS Beam's updater.
             dependencies { implementation(libs.ks.utility) }
         }
@@ -96,7 +120,7 @@ compose.resources {
 
 // The emulator cast test runs only when these point at a running receiver and a media file.
 tasks.withType<Test>().configureEach {
-    listOf("KS_BEAM_RENDERER", "KS_BEAM_MEDIA", "KS_BEAM_MEDIA_HOST", "KS_BEAM_HOLD_MS").forEach { name ->
+    listOf("KS_BEAM_RENDERER", "KS_BEAM_MEDIA", "KS_BEAM_MEDIA_HOST", "KS_BEAM_HOLD_MS", "KS_BEAM_LIVE", "KS_BEAM_LIVE_CODE", "KS_BEAM_TS_OUT").forEach { name ->
         providers.environmentVariable(name).orNull?.let { environment(name, it) }
     }
 }
