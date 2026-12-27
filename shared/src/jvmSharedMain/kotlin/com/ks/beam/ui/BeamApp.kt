@@ -145,7 +145,8 @@ fun BeamApp(
                 channel = stringResource(Res.string.cast_channel),
             )
             val stopShowing = stringResource(Res.string.live_stop)
-            SideEffect { state.labels = labels; state.live?.stopLabel = stopShowing }
+            val showing = stringResource(Res.string.live_show)
+            SideEffect { state.labels = labels; state.live?.label(showing, stopShowing) }
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 BoxWithConstraints(
                     Modifier.fillMaxSize().safeDrawingPadding().padding(contentPadding),

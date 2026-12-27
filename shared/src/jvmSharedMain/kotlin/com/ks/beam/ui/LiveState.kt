@@ -20,6 +20,12 @@ import kotlinx.coroutines.withContext
 
 /** What a platform adds so that its screen can be shown on the TV (specs/live.md, section 5). */
 interface LiveScreens {
+    /** What can be chosen here. A phone has one: Android itself asks whether one app or everything is shared. */
+    val choices: List<LiveChoice> get() = LiveChoice.entries
+    /** The interface's words for what the platform shows itself (the phone's notification). */
+    fun labels(title: String, stop: String) {}
+    /** The last step before the TV is asked, on the interface's thread: null when the user said no. Closed when the showing is over, or never began. */
+    suspend fun prepare(): AutoCloseable? = AutoCloseable {}
     /** Reads the screen. Asked for only after the entry was opened, and never on the interface's thread. */
     val source: ScreenSource
     /** The size of [display] in points. */
@@ -96,6 +102,15 @@ class LiveState(
     /** The outline's stop button, in the interface's language. */
     var stopLabel: String = ""
 
+    val choices: List<LiveChoice> get() = screens.choices
+    /** A phone's screen: one choice, and the system asks what of it. */
+    val phone: Boolean get() = choices.size == 1
+
+    fun label(title: String, stop: String) {
+        stopLabel = stop
+        screens.labels(title, stop)
+    }
+
     val busy: Boolean get() = phase == LivePhase.Starting || phase == LivePhase.Showing
     val needsCode: Boolean get() = way == LiveWay.Quick
     val canStart: Boolean
@@ -127,7 +142,7 @@ class LiveState(
         result = null
         way = null
         code = ""
-        choice = LiveChoice.Window
+        choice = screens.choices.first()
         scope.launch {
             val found = withContext(Dispatchers.IO) { runCatching { screens.source.displays() }.getOrDefault(emptyList()) }
             if (mine != turn) return@launch
@@ -209,7 +224,14 @@ class LiveState(
             val ok = withContext(Dispatchers.IO) { runCatching { screens.source.permitted() }.getOrDefault(false) }
             if (mine != turn) return@launch
             permitted = ok
-            if (!ok) phase = LivePhase.Permission else if (complete) begin() else loadWindows()
+            when {
+                !ok -> phase = LivePhase.Permission
+                !complete -> loadWindows()
+                else -> {
+                    val prepared = runCatching { screens.prepare() }.getOrNull() ?: return@launch
+                    if (mine != turn || !begin(prepared)) prepared.close()
+                }
+            }
         }
     }
 
@@ -229,13 +251,14 @@ class LiveState(
         refreshWindows()
     }
 
-    private fun begin() {
-        val renderer = tv ?: return
-        val by = way ?: return
+    /** False when nothing began; [prepared] is then still the caller's. */
+    private fun begin(prepared: AutoCloseable): Boolean {
+        val renderer = tv ?: return false
+        val by = way ?: return false
         val what = when (choice) {
-            LiveChoice.Window -> LiveWhat.Window(window?.id ?: return refreshWindows())
-            LiveChoice.Part -> LiveWhat.Part(display ?: return, area ?: return)
-            LiveChoice.Whole -> LiveWhat.Whole(display ?: return)
+            LiveChoice.Window -> LiveWhat.Window(window?.id ?: return false.also { refreshWindows() })
+            LiveChoice.Part -> LiveWhat.Part(display ?: return false, area ?: return false)
+            LiveChoice.Whole -> LiveWhat.Whole(display ?: return false)
             LiveChoice.SecondScreen -> LiveWhat.SecondScreen(1920, 1080)
         }
         val mine = ++turn
@@ -244,7 +267,8 @@ class LiveState(
         if (choice == LiveChoice.Part) showFrame()
         val wait = makeWay() // never a cast and a showing at once
         val before = closing
-        awake = runCatching { screens.keepAwake() }.getOrNull()
+        val lock = runCatching { screens.keepAwake() }.getOrNull()
+        awake = AutoCloseable { prepared.close(); lock?.close() }
         scope.launch {
             val c = withContext(Dispatchers.IO) {
                 before?.awaitClosed(WAIT_MS)
@@ -261,6 +285,7 @@ class LiveState(
             onStarted(renderer)
             c.start()
         }
+        return true
     }
 
     private fun shown(what: LiveWhat) {

@@ -242,7 +242,7 @@ class LivePanelTest {
                 p.waitFor("shown") { p.live.phase == LivePhase.Showing }
                 assertTrue(p.has("On Living Room TV now"))
                 p.press("Stop showing")
-                assertTrue(p.has("Stopped. Nothing from your Mac is on the TV now."))
+                assertTrue(p.has("Stopped. Nothing from this device is on the TV now."))
                 p.live.awaitStopped()
                 p.press("Back")
                 p.open(slow)

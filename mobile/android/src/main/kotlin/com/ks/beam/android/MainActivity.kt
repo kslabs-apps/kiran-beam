@@ -2,6 +2,7 @@ package com.ks.beam.android
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
@@ -11,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.withContext
@@ -27,6 +29,7 @@ import com.ks.beam.ui.BeamApp
 import com.ks.beam.ui.BeamPlatform
 import com.ks.beam.ui.CastLock
 import com.ks.beam.ui.CastSession
+import com.ks.beam.ui.LiveScreens
 import com.ks.beam.ui.SettingsStore
 import kotlinx.coroutines.CompletableDeferred
 
@@ -46,6 +49,26 @@ class MainActivity : ComponentActivity(), BeamPlatform {
 
     // Asked once, when it matters: the notification when the first cast starts (Android 13+).
     private val askPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    override val live: LiveScreens by lazy { PhoneLiveScreens(this) }
+
+    private var answered: CompletableDeferred<ActivityResult>? = null
+    private val askScreen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { answered?.complete(it); answered = null }
+    private var notified: CompletableDeferred<Boolean>? = null
+    private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { notified?.complete(it); notified = null }
+
+    /** Android's own question, one app or the entire screen; null after "Cancel". */
+    internal suspend fun askForScreen(): ActivityResult? {
+        // The stop button is in the notification, so that is asked first; either answer goes on.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !granted(Manifest.permission.POST_NOTIFICATIONS)) {
+            notified?.complete(false)
+            CompletableDeferred<Boolean>().also { notified = it; askNotify.launch(Manifest.permission.POST_NOTIFICATIONS) }.await()
+        }
+        answered?.cancel()
+        val answer = CompletableDeferred<ActivityResult>().also { answered = it }
+        askScreen.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+        return answer.await().takeIf { it.resultCode == RESULT_OK && it.data != null }
+    }
 
     // Android 17 asks before an app reaches the local network: the interface (and its first search)
     // starts once the user has answered.

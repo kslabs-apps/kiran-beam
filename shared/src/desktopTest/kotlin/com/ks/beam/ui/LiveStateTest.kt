@@ -91,6 +91,7 @@ class LiveStateTest {
         assertTrue(captures.all { it.closed }, "a capture runs on")
         assertTrue(outlines.all { it.closed }, "an outline stays")
         assertEquals(0, awake, "the computer is kept awake")
+        assertEquals(0, shared, "the system still shares the screen")
     }
 
     @Test fun nothingOfTheCaptureIsTouchedBeforeTheEntryIsOpened() {
@@ -349,6 +350,54 @@ class LiveStateTest {
             assertEquals(2, screens.outlines.size)
             assertTrue(screens.outlines.first().closed)
             assertEquals(2L, (screens.outlines.last().what as LiveWhat.Part).display)
+        }
+    }
+
+    // ---- A phone: one choice, and the system asks what of the screen ------------------------------------
+
+    private fun phone() = FakeScreens(choices = listOf(LiveChoice.Whole), addsScreen = false)
+
+    @Test fun aPhoneAsksOnceAndGivesTheScreenBack() = Tv().use { tv ->
+        val screens = phone()
+        withLive(screens) { state ->
+            state.openFor(tv.renderer())
+            assertTrue(on { state.phone })
+            assertEquals(LiveChoice.Whole, on { state.choice })
+            on { state.typeCode("123456") }
+            on { state.start() }
+            waitFor("shown") { state.phase == LivePhase.Showing }
+            assertEquals(1, screens.shared)
+            assertTrue(screens.calls.indexOf("prepare") < screens.calls.indexOf("start"), "read before the user agreed")
+            on { state.stop() }
+            screens.assertFree()
+            assertEquals(1, screens.calls.count { it == "prepare" })
+        }
+    }
+
+    @Test fun aPhoneThatMayNotShareStartsNothing() = Tv().use { tv ->
+        val screens = phone().apply { shares = false }
+        withLive(screens) { state ->
+            state.openFor(tv.renderer())
+            on { state.typeCode("123456") }
+            on { state.start() }
+            waitFor("the user was asked") { "prepare" in screens.calls }
+            Thread.sleep(300)
+            assertEquals(LivePhase.Choosing, on { state.phase })
+            assertFalse("start" in screens.calls)
+            assertEquals(emptyList(), tv.events.toList(), "the TV was asked")
+            screens.assertFree()
+        }
+    }
+
+    @Test fun aWrongCodeGivesThePhonesScreenBack() = Tv().use { tv ->
+        val screens = phone()
+        withLive(screens) { state ->
+            state.openFor(tv.renderer())
+            on { state.typeCode("654321") }
+            on { state.start() }
+            waitFor("said") { state.result == LiveResult.WrongCode }
+            assertFalse("start" in screens.calls)
+            screens.assertFree()
         }
     }
 

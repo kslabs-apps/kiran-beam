@@ -53,7 +53,7 @@ The same frames as an MPEG transport stream (PAT, PMT, PCR, PTS; no sound yet), 
 
 ## 5. Choosing what to show (Mac)
 
-`LiveState` (state), `LivePanel` (interface), `LiveScreens` (what a platform adds; null hides the entry, as on Windows and the phone), `MacLiveScreens` and `KsOutline.m` on the Mac.
+`LiveState` (state), `LivePanel` (interface), `LiveScreens` (what a platform adds; null hides the entry, as on Windows), `MacLiveScreens` and `KsOutline.m` on the Mac.
 
 - "Show on the TV" opens for the chosen TV: one app, part of the screen, whole screen, second screen. The last only with `canAddScreen()` and the quick way; otherwise its card says why not.
 - Nothing of the native library loads before the entry is opened. Screen Recording is asked only after Start and a sentence that says why; after "Don't Allow" the entry shows where to allow it, and files can still be cast.
@@ -62,6 +62,14 @@ The same frames as an MPEG transport stream (PAT, PMT, PCR, PTS; no sound yet), 
 - A cast and a showing never both run: each waits until the other has told its TV to stop.
 - Every `LiveResult` has its own sentence (`liveSentence`).
 - The code field belongs to the quick way, so a release has neither.
+
+### On a phone
+
+`PhoneLive.kt` (`mobile/android`). One choice, "Your phone's screen": Android asks at every start what is shared, one app or the entire screen (`LiveScreens.choices` and `prepare`), before the TV is asked.
+
+- `PhoneCapture`: a `MediaProjection` draws into the phone's H.264 encoder; at most 1920 x 1080 in the screen's shape. When the phone turns, a new encoder and format follow. The virtual display gets its new surface **before** `resize`, or Android keeps the old size and the picture is tiny.
+- `LiveService` (foreground, `mediaProjection`) has the notification with the stop button. The projection and the service end with the showing, also after a wrong code or when the TV does not answer.
+- With one app shared, the TV is black while another app is in front. The display stays on (dimmed): Android 15 ends the sharing when the phone locks.
 
 ## 6. DEV apps
 

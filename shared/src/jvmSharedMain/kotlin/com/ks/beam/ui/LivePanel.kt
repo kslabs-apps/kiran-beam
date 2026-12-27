@@ -103,6 +103,9 @@ import com.ks.beam.resources.live_one_app_hint
 import com.ks.beam.resources.live_open_settings
 import com.ks.beam.resources.live_part
 import com.ks.beam.resources.live_part_hint
+import com.ks.beam.resources.live_phone
+import com.ks.beam.resources.live_phone_asks
+import com.ks.beam.resources.live_phone_showing
 import com.ks.beam.resources.live_screen
 import com.ks.beam.resources.live_screen_number
 import com.ks.beam.resources.live_second
@@ -196,9 +199,9 @@ private fun ColumnScope.Choices(state: LiveState, tv: String) {
         LiveWay.Slow -> Notice(stringResource(Res.string.live_watch_only))
         LiveWay.Quick -> {}
     }
-    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+    if (!state.phone) BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
         val wide = maxWidth >= 440.dp
-        val cards = LiveChoice.entries.map { c -> @Composable { m: Modifier -> ChoiceCard(state, c, m) } }
+        val cards = state.choices.map { c -> @Composable { m: Modifier -> ChoiceCard(state, c, m) } }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (wide) cards.chunked(2).forEach { pair ->
                 Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -207,11 +210,11 @@ private fun ColumnScope.Choices(state: LiveState, tv: String) {
             } else cards.forEach { it(Modifier.fillMaxWidth()) }
         }
     }
-    Spacer(Modifier.height(16.dp))
+    if (!state.phone) Spacer(Modifier.height(16.dp))
     if (state.choice == LiveChoice.Window) Apps(state)
     if (state.displays.size > 1 && (state.choice == LiveChoice.Part || state.choice == LiveChoice.Whole)) Screens(state)
     if (state.choice == LiveChoice.Part) Frame(state)
-    Text(stringResource(about(state.choice)))
+    Text(stringResource(if (state.phone) Res.string.live_phone_asks else about(state.choice)))
     if (state.needsCode) {
         Spacer(Modifier.height(16.dp))
         OutlinedTextField(
@@ -375,11 +378,11 @@ private fun ColumnScope.Showing(state: LiveState, tv: String) {
         Text(stringResource(if (starting) Res.string.live_starting else Res.string.live_showing, tv), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Spacer(Modifier.height(6.dp))
-    Title(state.window?.takeIf { state.choice == LiveChoice.Window }?.let(::title) ?: stringResource(name(state.choice)), Modifier.padding(bottom = 12.dp))
+    Title(state.window?.takeIf { state.choice == LiveChoice.Window }?.let(::title) ?: stringResource(if (state.phone) Res.string.live_phone else name(state.choice)), Modifier.padding(bottom = 12.dp))
     if (state.lost) Notice(stringResource(Res.string.live_lost), bad = true)
     if (state.way == LiveWay.Slow) Notice(stringResource(Res.string.live_watch_only))
     if (state.choice == LiveChoice.Part) Frame(state)
-    Text(stringResource(about(state.choice)))
+    Text(stringResource(if (state.phone) Res.string.live_phone_showing else about(state.choice)))
 }
 
 @Composable

@@ -17,12 +17,24 @@ class FakeScreens(
     @Volatile var addsScreen: Boolean = true,
     @Volatile var open: List<LiveWindow> = listOf(LiveWindow(7, "Notes", "Shopping"), LiveWindow(8, "Safari", "")),
     private val screens: List<Long> = listOf(1L),
+    override val choices: List<LiveChoice> = LiveChoice.entries,
+    /** The user's answer to the system's question before a phone's screen is shared. */
+    @Volatile var shares: Boolean = true,
 ) : LiveScreens {
     /** Everything that was asked of the computer, in order. */
     val calls = CopyOnWriteArrayList<String>()
     val captures = CopyOnWriteArrayList<Capture>()
     val outlines = CopyOnWriteArrayList<Outline>()
     @Volatile var awake = 0
+    /** What [prepare] gave out and nobody gave back yet. */
+    @Volatile var shared = 0
+
+    override suspend fun prepare(): AutoCloseable? {
+        calls += "prepare"
+        if (!shares) return null
+        shared++
+        return AutoCloseable { shared-- }
+    }
 
     inner class Capture(val what: LiveWhat, private val sink: LiveSink) : LiveCapture {
         val moves = CopyOnWriteArrayList<LiveArea>()
