@@ -113,6 +113,39 @@ val installerVersion = versionName.takeIf { (it.substringBefore('.').toIntOrNull
 val devVariant = providers.gradleProperty("ksVariant").orNull?.trim() == "dev"
 val macAppName = if (devVariant) "Kiran Beam DEV" else "Kiran Beam"
 val macBundleId = if (devVariant) "com.ks.beam.dev" else "com.ks.beam"
+// ---- Mac signing with the suite's own certificate (D52, preserves Screen Recording grants) --------
+// Reads KS_MAC_IDENTITY (certificate SHA-1) or "-" for ad hoc DEV builds. Set KS_MAC_REQUIRE_CERT=true
+// to refuse ad hoc signing on release builds.
+val signMacApp by tasks.registering(Exec::class) {
+    description = "Signs the built Mac app bundle with the suite certificate and JVM hardened-runtime entitlements."
+    dependsOn("createReleaseDistributable")
+    val appBundle = layout.buildDirectory.dir("compose/binaries/main-release/app/$macAppName.app")
+    val signScript = rootProject.file("scripts/mac/sign-app.sh")
+    val verifyScript = rootProject.file("scripts/mac/verify-signed.sh")
+    val entitlements = rootProject.file("scripts/mac/entitlements.plist")
+    val identity = providers.environmentVariable("KS_MAC_IDENTITY").orElse("-")
+    val requireCert = providers.environmentVariable("KS_MAC_REQUIRE_CERT").orElse("")
+    doFirst {
+        val id = identity.get().trim().ifEmpty { "-" }
+        if (requireCert.get() == "true" && id == "-") {
+            throw GradleException("KS_MAC_REQUIRE_CERT=true requires KS_MAC_IDENTITY to be set to the suite certificate SHA-1.")
+        }
+    }
+    commandLine(
+        "sh", "-c",
+        """set -eu; id="${'$'}{KS_MAC_IDENTITY:--}"; sh "${signScript.path}" "${appBundle.get().asFile.path}" "${'$'}id" "${entitlements.path}"; sh "${verifyScript.path}" "${appBundle.get().asFile.path}" "${'$'}id" """,
+    )
+}
+val packageSignedDmg by tasks.registering(Exec::class) {
+    description = "Packages the signed Mac app bundle into a compressed DMG."
+    dependsOn(signMacApp)
+    val appBundle = layout.buildDirectory.dir("compose/binaries/main-release/app/$macAppName.app")
+    val dmgOut = layout.buildDirectory.file("compose/binaries/main-release/dmg/ks-beam-v$installerVersion-macos-arm64.dmg")
+    val dmgScript = rootProject.file("scripts/mac/make-dmg.sh")
+    doFirst { dmgOut.get().asFile.parentFile.mkdirs() }
+    commandLine("sh", dmgScript.path, appBundle.get().asFile.path, dmgOut.get().asFile.path)
+}
+
 // For the check that a release keeps its id: ./gradlew -q :desktop:mac:printMacIdentity
 tasks.register("printMacIdentity") {
     val identity = "$macBundleId | $macAppName | $installerVersion"

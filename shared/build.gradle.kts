@@ -28,7 +28,7 @@ val liveBuild by tasks.registering {
 }
 if (devVariant) {
     gradle.taskGraph.whenReady {
-        val blocked = listOf("release", "packagedmg", "packagemsi", "packagedistribution", "packageuberjar")
+        val blocked = listOf("release", "packagedmg", "packagemsi", "packagedistribution", "packageuberjar", "packagesigneddmg")
         val release = allTasks.filter {
             it.project.path.startsWith(":desktop") && blocked.any { word -> it.name.contains(word, ignoreCase = true) }
         }
