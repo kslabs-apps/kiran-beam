@@ -89,7 +89,8 @@ The same frames as an MPEG transport stream (PAT, PMT, PCR, PTS; no sound yet), 
 | Windows 11 laptop | one app | 50 | 28 ms |
 | Windows 11 laptop | part, whole (1920 x 1080) | shown, not measured | |
 | Windows 11 laptop | second screen by Windows | shown, not measured | |
-| Phone emulator | entire screen, one app, turned | with what changes | 28 ms |
+| Pixel 11, Android 17 | entire screen, moving | 52 | 38 ms |
+| Pixel 11, Android 17 | one app, turned, stopped on the phone and on the TV | shown, not measured | |
 
 A phone has no second screen: Android lets no app add one for other apps.
 
