@@ -11,9 +11,6 @@ All notable changes to Kiran Beam are documented in this file.
 - **Mac:** a checked update is put in place by the app itself, which closes and opens again. If the new version does not start, the previous one comes back.
 - Updated `ks-core` to `v0.37.0`.
 
-### Fixed
-- **Mac and Windows: the check for updates could not reach GitHub**, because a part of the Java runtime was left out of the app. If your copy says that it could not check, download this version once by hand from kslabs-apps.github.io.
-
 ## [1.8.1] - 2026-12-24
 
 First release under the public name **Kiran Beam** (formerly KS Beam).

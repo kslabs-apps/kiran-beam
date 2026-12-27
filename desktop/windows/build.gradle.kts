@@ -39,7 +39,7 @@ compose.desktop {
             description = "Kiran Beam: cast to TVs and projectors"
             vendor = "KS Labs"
             // jdk.accessibility: the Java Access Bridge, so Narrator and NVDA can read the window.
-            // jdk.crypto.ec: without it the app cannot open a secure connection to GitHub (BM-013).
+            // jdk.crypto.ec: the secure connection to GitHub needs it; named so it cannot go missing (BM-013).
             modules("java.prefs", "java.desktop", "java.xml", "jdk.unsupported", "jdk.crypto.ec", "jdk.accessibility")
             windows {
                 // KS Beam's own icon for the .exe, the installer, the Start menu and the taskbar.

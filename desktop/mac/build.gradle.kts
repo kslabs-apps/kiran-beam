@@ -39,7 +39,7 @@ compose.desktop {
             packageVersion = installerVersion // not "packageVersion = packageVersion": that names this block's own, unset property
             description = "Kiran Beam: cast to TVs and projectors"
             vendor = "KS Labs"
-            // jdk.crypto.ec: without it the app cannot open a secure connection to GitHub (BM-013).
+            // jdk.crypto.ec: the secure connection to GitHub needs it; named so it cannot go missing (BM-013).
             modules("java.prefs", "java.desktop", "java.xml", "jdk.unsupported", "jdk.crypto.ec")
             macOS {
                 // KS Beam's own icon for the .app, the .dmg and the Dock (never the Kotlin logo).
