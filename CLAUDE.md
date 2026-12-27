@@ -57,7 +57,7 @@ To cast from the phone emulator or the desktop app to a renderer SSDP can't reac
 - Two Android apps since v1.1.0 (the suite rule "Phone and Google TV builds" in the workspace's `specs/platform-folders.md`): the phone app (`mobile/android`, `ks-beam-v<version>.apk`) is always the sender, and the Google TV app (`tv/google-tv`, `ks-beam-v<version>-google-tv.apk`) is always the receiver. The role comes from the app, never from the device.
 - Same package name, version and keystore, set once in the root `build.gradle.kts`; the TV app's `versionCode` adds 1,000,000,000. The TV manifest requires leanback, does not require a touchscreen or Wi-Fi, has the banner and sets `com.ks.beam.FORM_FACTOR` = `tv`.
 - Code both apps run goes in `shared/src/androidMain`, never copied between the two modules. The release workflow builds both (`tv-module`).
-- ks-utility's updater on every platform (the owner's decision, 2026-11-27): `shared/src/jvmSharedMain/.../update/` (`GitHubUpdater`, `UpdateService`) and `ui/UpdateSection.kt` (the "App updates" button and dialog, and the notice). The phone app asks for `UpdatePlatform.ANDROID`, the TV app for `UpdatePlatform.GOOGLE_TV` (`androidUpdater(…, tv)`), the desktops for `UpdatePlatform.current()` with ks-utility's `DesktopInstaller`. The desktop version reaches the app as `-Dks.beam.version`.
+- ks-utility's updater on every platform (the owner's decision, 2026-11-27): `shared/src/jvmSharedMain/.../update/` (`GitHubUpdater`, `UpdateService`) and `ui/UpdateSection.kt` (the "App updates" button and dialog, and the notice). The phone app asks for `UpdatePlatform.ANDROID`, the TV app for `UpdatePlatform.GOOGLE_TV` (`androidUpdater(…, tv)`), the desktops for `UpdatePlatform.current()` with ks-utility's `DesktopInstaller.install`, which checks the release's signature (never its `open`, which checks nothing). The desktop version reaches the app as `-Dks.beam.version`.
 
 ## Releases
 - The suite rule "Build, test, release, no waiting" (`specs/releases.md`): every feature or fix is built, tested on the emulators or in CI, pushed to `dev` and released with the next tag, without asking anyone before the tag. Never commit or release while a test or CI fails.
@@ -71,7 +71,7 @@ To cast from the phone emulator or the desktop app to a renderer SSDP can't reac
 - Never rename, merge or remove these folders, and never add another top-level platform folder; the layout is a suite-wide rule.
 
 ## Shared code (`ks-utility`)
-- A git submodule at `ks-utility/`, pinned to a version tag (`v0.18.4`), included with `includeBuild("ks-utility/kotlin")`. After cloning, run `git submodule update --init`.
+- A git submodule at `ks-utility/`, pinned to a version tag (`v0.37.0`), included with `includeBuild("ks-utility/kotlin")`. After cloning, run `git submodule update --init`.
 - The language files go through ks-utility's `lang.mjs` (Gradle tasks `languageResources` and `checkLanguageFiles`; needs Node 23.6+).
 - Never edit files under `ks-utility/` from this repo. Change them in the `ks-utility` repository, then move the pin in its own commit.
 

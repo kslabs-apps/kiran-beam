@@ -171,7 +171,8 @@ compose.desktop {
             description = "Kiran Beam: cast to TVs and projectors"
             vendor = "KS Labs"
             appResourcesRootDir.set(appNativeResources.map { layout.buildDirectory.dir("appResources").get() })
-            modules("java.prefs", "java.desktop", "java.xml", "jdk.unsupported")
+            // jdk.crypto.ec: the secure connection to GitHub needs it; named so it cannot go missing (BM-013).
+            modules("java.prefs", "java.desktop", "java.xml", "jdk.unsupported", "jdk.crypto.ec")
             macOS {
                 // KS Beam's own icon for the .app, the .dmg and the Dock (never the Kotlin logo).
                 iconFile.set(project.file("icon.icns"))

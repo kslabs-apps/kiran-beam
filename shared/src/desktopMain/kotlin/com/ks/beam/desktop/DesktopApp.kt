@@ -47,6 +47,7 @@ import com.ks.beam.ui.LiveScreens
 import com.ks.beam.ui.NetworkHelp
 import com.ks.beam.ui.SettingsStore
 import org.jetbrains.compose.resources.stringResource
+import com.ks.utility.appupdate.UpdateConfirm
 import java.awt.Desktop
 import java.awt.FileDialog
 import java.awt.Frame
@@ -191,6 +192,9 @@ val desktopAppName: String = if (LiveBuild.DEV) "Kiran Beam DEV" else "Kiran Bea
 
 /** Starts the desktop app with what [options] adds for this OS. */
 fun runDesktopApp(options: DesktopOptions) {
+    // A Mac update keeps the previous app until this one has shown that it started (ks-core's
+    // specs/app-update.md, "Keeping the previous app"); nothing happens without a pending update.
+    runCatching { UpdateConfirm.onStart() }
     val platform = DesktopPlatform(options.systemLanguages, options.keepAwake, options.networkHelp, options.mediaSession, options.live)
     application {
         val state = rememberBeamState(platform)
@@ -230,6 +234,7 @@ fun runDesktopApp(options: DesktopOptions) {
             }
             LaunchedEffect(window) {
                 options.onWindow(window)
+                UpdateConfirm.confirmStartup()
                 acceptDroppedFiles(window)
                 smokeTest(options)
             }

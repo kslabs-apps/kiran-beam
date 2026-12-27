@@ -44,6 +44,7 @@ import com.ks.beam.resources.common_app_update_dev
 import com.ks.beam.resources.common_app_update_download_failed
 import com.ks.beam.resources.common_app_update_downloading
 import com.ks.beam.resources.common_app_update_install_button
+import com.ks.beam.resources.common_app_update_installing
 import com.ks.beam.resources.common_app_update_later
 import com.ks.beam.resources.common_app_update_no_installer
 import com.ks.beam.resources.common_app_update_open_failed
@@ -54,6 +55,7 @@ import com.ks.beam.resources.common_app_update_section
 import com.ks.beam.resources.common_app_update_unreadable
 import com.ks.beam.resources.common_app_update_up_to_date
 import com.ks.beam.resources.common_close
+import com.ks.beam.resources.update_refused
 import com.ks.beam.update.OpenedOn
 import com.ks.beam.update.UpdateFailure
 import com.ks.beam.update.UpdateService
@@ -184,6 +186,7 @@ private fun statusText(status: UpdateStatus): String? = when (status) {
         OpenedOn.Mac -> stringResource(Res.string.common_app_update_opened_mac_closes, stringResource(Res.string.app_name))
         OpenedOn.Windows -> stringResource(Res.string.common_app_update_opened_windows)
         OpenedOn.Android -> stringResource(Res.string.common_app_update_opened_android)
+        OpenedOn.MacInstalling -> stringResource(Res.string.common_app_update_installing, stringResource(Res.string.app_name))
     }
     is UpdateStatus.Failed -> when (status.failure) {
         UpdateFailure.Check -> stringResource(Res.string.common_app_update_check_failed, status.detail)
@@ -191,5 +194,6 @@ private fun statusText(status: UpdateStatus): String? = when (status) {
         UpdateFailure.Download -> stringResource(Res.string.common_app_update_download_failed, status.detail)
         UpdateFailure.Damaged -> stringResource(Res.string.common_app_update_damaged)
         UpdateFailure.Open -> stringResource(Res.string.common_app_update_open_failed, status.detail)
+        UpdateFailure.Refused -> stringResource(Res.string.update_refused)
     }
 }
