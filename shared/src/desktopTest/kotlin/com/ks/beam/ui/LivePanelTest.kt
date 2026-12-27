@@ -209,6 +209,28 @@ class LivePanelTest {
         }
     }
 
+    @Test fun slowWayKeepsItsExactNoticeInEnglishAndHindi() {
+        if (!draws) return
+        withTv { _, slow ->
+            Page(light = false, hindi = false, FakeScreens(open = some)).use { p ->
+                p.open(slow)
+                assertTrue(p.has("For watching only: the picture is about 3 seconds late."))
+                assertTrue(!p.has("Code on the TV"))
+                p.on { p.live.choose(LiveChoice.Whole); p.live.start() }
+                p.waitFor("showing on projector") { p.live.phase == LivePhase.Showing }
+                assertTrue(p.has("For watching only: the picture is about 3 seconds late."))
+            }
+            Page(light = false, hindi = true, FakeScreens(open = some)).use { p ->
+                p.open(slow)
+                assertTrue(p.has("सिर्फ़ देखने के लिए: तस्वीर करीब 3 सेकंड देर से आती है।"))
+                assertTrue(!p.has("टीवी पर दिख रहा कोड"))
+                p.on { p.live.choose(LiveChoice.Whole); p.live.start() }
+                p.waitFor("showing on projector") { p.live.phase == LivePhase.Showing }
+                assertTrue(p.has("सिर्फ़ देखने के लिए: तस्वीर करीब 3 सेकंड देर से आती है।"))
+            }
+        }
+    }
+
     @Test fun aScreenReaderAndTheKeyboardFindEverything() {
         if (!draws) return
         withTv { quick, slow ->

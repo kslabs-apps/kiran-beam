@@ -561,6 +561,45 @@ class LiveStateTest {
         }
     }
 
+    @Test fun aProjectorAlwaysUsesTheSlowWayEvenWhenSafePairingIsAvailable() = FakeRenderer().use { projector ->
+        val fakePairer = object : com.ks.beam.core.live.LivePairer {
+            override val available = true
+            override fun isPaired(tvId: String) = false
+            override fun pairingFor(tvId: String) = null
+            override fun pair(tv: Renderer, pin: String, deviceName: String) = com.ks.beam.core.live.PairAttempt.WrongCode
+            override fun forget(tvId: String) {}
+        }
+        val platform = object : BeamPlatform {
+            override val live: LiveScreens = FakeScreens()
+            override val livePairer = fakePairer
+            override val settings = object : SettingsStore {
+                override fun getString(key: String): String? = null
+                override fun putString(key: String, value: String) {}
+            }
+            override val systemLanguages = listOf("en")
+            override suspend fun pickMedia(): MediaSource? = null
+            @Composable override fun ProvideLanguage(language: String, content: @Composable () -> Unit) = content()
+        }
+        val scope = CoroutineScope(SupervisorJob() + main)
+        val state = on { BeamState(platform, scope) }
+        try {
+            val live = state.live!!
+            val renderer = assertNotNull(DeviceDescription.fetch(projector.location))
+            assertNull(renderer.livePort)
+            live.openFor(renderer)
+            assertEquals(LiveWay.Slow, on { live.way })
+            assertFalse(on { live.needsCode })
+            assertEquals(SecondScreen.TooLate, on { live.second })
+            on { live.choose(LiveChoice.Whole); live.start() }
+            waitFor("projector asked to play") { commands(projector).lastOrNull() == "Play" }
+            val url = Regex("<CurrentURI>(.*?)</CurrentURI>").find(projector.actions.first { it.first == "SetAVTransportURI" }.second)!!.groupValues[1]
+            URI(url).toURL().openStream().use { assertEquals(0x47, it.read(), "an MPEG transport stream") }
+        } finally {
+            on { state.stop(); state.live?.giveWay() }
+            scope.cancel()
+        }
+    }
+
     @Test fun withoutAScreenSourceThereIsNoEntry() = withBeam(null) { assertNull(it.live) }
 
     @Test fun everyEndHasItsOwnSentence() {
