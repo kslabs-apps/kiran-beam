@@ -15,6 +15,8 @@ enum class LiveResult {
     Stopped, StoppedOnTv, WindowClosed, NoPermission, Failed,
     /** The code typed is not the one on the TV. */
     WrongCode,
+    /** A paired device was not accepted once; keep pairing so the user can retry once. */
+    NotAccepted,
     /** The TV is not showing a pairing code right now (already paired or expired). */
     NotPairing,
     /** The sender reached the limit of 10 pairing tries per hour. */

@@ -667,9 +667,9 @@ class LiveStateTest {
         try {
             live.openFor(tv.renderer())
             assertTrue(on { live.paired })
-            // First WrongCode keeps the pairing so the user can retry once.
+            // First WrongCode keeps the pairing with a retry-once sentence (no code field shown).
             on { live.choose(LiveChoice.Whole); live.start() }
-            waitFor("first wrong code") { live.result == LiveResult.WrongCode && live.phase == LivePhase.Choosing }
+            waitFor("first not accepted") { live.result == LiveResult.NotAccepted && live.phase == LivePhase.Choosing }
             assertTrue(on { live.paired })
             assertTrue(forgotten.isEmpty())
             // Second WrongCode drops the saved pairing.

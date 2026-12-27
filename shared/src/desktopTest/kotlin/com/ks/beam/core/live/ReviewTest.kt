@@ -78,7 +78,7 @@ class ReviewTest {
                 put(PairedDevice("a", "Mac", ByteArray(32), ByteArray(32) { 1 }))
             }
             LivePairingStore(f, object : Box() {
-                override fun unwrap(sealed: ByteArray): ByteArray = throw java.security.GeneralSecurityException("busy")
+                override fun unwrap(sealed: ByteArray): ByteArray = throw java.io.IOException("busy")
             }).let { s -> runCatching { s.ownPkcs8 { ByteArray(48) { 2 } } } }
             assertEquals(1, LivePairingStore(f, Box()).peers().size)
         } finally {

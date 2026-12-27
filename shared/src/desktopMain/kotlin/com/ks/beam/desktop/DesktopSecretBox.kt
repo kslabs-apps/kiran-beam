@@ -39,12 +39,14 @@ object DesktopSecretBox {
     fun openStore(dev: Boolean = LiveBuild.DEV): LivePairingStore? {
         val os = System.getProperty("os.name").orEmpty()
         val dir = storeDirectory(os, dev) ?: return null
+        val pairingFile = File(dir, "live-pairing.enc")
         val box = create(
             service = if (dev) "com.ks.beam.dev.live" else "com.ks.beam.live",
             refFile = File(dir, "live-master.ref").toPath(),
             os = os,
+            pairingFile = pairingFile,
         ) ?: return null
-        return LivePairingStore(File(dir, "live-pairing.enc"), box)
+        return LivePairingStore(pairingFile, box)
     }
 
     /** Pairing files stay outside the Windows install folder so MSI upgrades never remove them. */
@@ -65,7 +67,7 @@ object DesktopSecretBox {
         else -> null
     }
 
-    internal fun create(service: String, refFile: Path, os: String): SecretBox? {
+    internal fun create(service: String, refFile: Path, os: String, pairingFile: File? = null): SecretBox? {
         val store: (ByteArray) -> String
         val reveal: (String) -> ByteArray
         val forget: (String) -> Unit
@@ -80,7 +82,7 @@ object DesktopSecretBox {
             }
             else -> return null
         }
-        val master = loadOrCreate(refFile, store, reveal, forget)
+        val master = loadOrCreate(refFile, store, reveal, forget, pairingFile)
         return object : SecretBox {
             override fun wrap(plain: ByteArray): ByteArray {
                 val nonce = ByteArray(NONCE_BYTES).also(RANDOM::nextBytes)
@@ -103,21 +105,37 @@ object DesktopSecretBox {
         }
     }
 
+    /** Raised only when the OS secure store explicitly reports the key entry is gone or invalid. */
+    private class KeyMissingException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
     private fun loadOrCreate(
         refFile: Path,
         protect: (ByteArray) -> String,
         reveal: (String) -> ByteArray,
         forget: (String) -> Unit,
+        pairingFile: File?,
     ): SecretKey {
         if (Files.exists(refFile)) {
             val reference = Files.readString(refFile).trim()
-            if (reference.isEmpty()) throw IOException("Empty live key reference")
-            val raw = reveal(reference)
-            return try {
-                if (raw.size != KEY_BYTES) throw IOException("Unexpected master key size")
-                SecretKeySpec(raw, "AES")
-            } finally {
+            val raw = try {
+                if (reference.isEmpty()) throw KeyMissingException("Empty live key reference")
+                reveal(reference)
+            } catch (_: KeyMissingException) {
+                LivePairingStore.moveAside(refFile.toFile())
+                pairingFile?.let(LivePairingStore::moveAside)
+                null
+            }
+            if (raw != null) {
+                if (raw.size == KEY_BYTES) {
+                    return try {
+                        SecretKeySpec(raw, "AES")
+                    } finally {
+                        raw.fill(0)
+                    }
+                }
                 raw.fill(0)
+                LivePairingStore.moveAside(refFile.toFile())
+                pairingFile?.let(LivePairingStore::moveAside)
             }
         }
         val raw = ByteArray(KEY_BYTES).also(RANDOM::nextBytes)
@@ -151,7 +169,7 @@ object DesktopSecretBox {
         }
     }
 
-    private fun runTool(command: List<String>, input: String?): String {
+    private fun runTool(command: List<String>, input: String?, missingExitCode: Int? = null): String {
         val process = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start()
         val output = CompletableFuture<String>()
         Thread { output.complete(runCatching { process.inputStream.readBytes().decodeToString() }.getOrDefault("")) }
@@ -159,7 +177,11 @@ object DesktopSecretBox {
         try {
             runCatching { process.outputStream.use { stream -> input?.let { stream.write(it.toByteArray()) } } }
             if (!process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)) throw IOException("The secure store did not answer")
-            if (process.exitValue() != 0) throw IOException("The secure store refused (${process.exitValue()})")
+            val code = process.exitValue()
+            if (missingExitCode != null && code == missingExitCode) {
+                throw KeyMissingException("The secure store key entry is missing ($code)")
+            }
+            if (code != 0) throw IOException("The secure store refused ($code)")
             return output.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
         } finally {
             if (process.isAlive) process.destroyForcibly()
@@ -179,8 +201,17 @@ object DesktopSecretBox {
         }
 
         fun reveal(reference: String): ByteArray {
-            val account = UUID.fromString(reference).toString()
-            val encoded = runTool(listOf("/usr/bin/security", "find-generic-password", "-a", account, "-s", service, "-w"), null).trim()
+            val account = try {
+                UUID.fromString(reference).toString()
+            } catch (e: IllegalArgumentException) {
+                throw KeyMissingException("Invalid Keychain reference", e)
+            }
+            // Exit 44 = errSecItemNotFound; locked/denied/canceled/timeout stay transient IOException.
+            val encoded = runTool(
+                listOf("/usr/bin/security", "find-generic-password", "-a", account, "-s", service, "-w"),
+                null,
+                missingExitCode = 44,
+            ).trim()
             return Base64.getDecoder().decode(encoded)
         }
 
@@ -191,19 +222,27 @@ object DesktopSecretBox {
     }
 
     private class DpapiStore {
-        fun protect(value: ByteArray): String = call("Protect", Base64.getEncoder().encodeToString(value))
-        fun reveal(reference: String): ByteArray = Base64.getDecoder().decode(call("Unprotect", reference))
+        fun protect(value: ByteArray): String = call("Protect", Base64.getEncoder().encodeToString(value), missingExitCode = null)
+        fun reveal(reference: String): ByteArray = Base64.getDecoder().decode(call("Unprotect", reference, missingExitCode = 44))
         fun forget(reference: String) = Unit
 
-        private fun call(operation: String, input: String): String {
+        private fun call(operation: String, input: String, missingExitCode: Int?): String {
+            val catchCrypto = if (missingExitCode != null) {
+                "catch [System.Security.Cryptography.CryptographicException]{exit $missingExitCode}" +
+                    "catch [System.FormatException]{exit $missingExitCode}"
+            } else {
+                ""
+            }
             val script = "\$ErrorActionPreference='Stop';" +
+                "try{" +
                 "[void][Reflection.Assembly]::LoadWithPartialName('System.Security');" +
                 "\$given=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());" +
                 "\$made=[Security.Cryptography.ProtectedData]::$operation(\$given,\$null,'CurrentUser');" +
-                "[Console]::Out.Write([Convert]::ToBase64String(\$made))"
+                "[Console]::Out.Write([Convert]::ToBase64String(\$made))" +
+                "}$catchCrypto"
             val root = System.getenv("SystemRoot") ?: "C:\\Windows"
             val tool = "$root\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-            return runTool(listOf(tool, "-NoProfile", "-NonInteractive", "-Command", script), input).trim()
+            return runTool(listOf(tool, "-NoProfile", "-NonInteractive", "-Command", script), input, missingExitCode).trim()
                 .ifEmpty { throw IOException("Windows DPAPI returned empty value") }
         }
     }

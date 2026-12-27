@@ -13,7 +13,10 @@
     <!-- Many TVs are on Ethernet; the Wi-Fi permissions must not make Wi-Fi a requirement. -->
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
 
-    <application android:banner="@drawable/tv_banner">
+    <application
+        android:banner="@drawable/tv_banner"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules">
         <!-- Marks this build as the TV app; the phone app has none. The role comes from the app
              (this module's activity), never from the device. -->
         <meta-data android:name="com.ks.beam.FORM_FACTOR" android:value="tv" />

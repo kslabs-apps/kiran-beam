@@ -317,23 +317,28 @@ class LiveState(
         val needPair = by == LiveWay.Quick && currentPairer != null && !paired
         scope.launch {
             val (resolvedPairing, failReason) = withContext(Dispatchers.IO) {
-                before?.awaitClosed(WAIT_MS)
-                wait(renderer)
-                if (by != LiveWay.Quick) null to null
-                else if (currentPairer != null) {
-                    if (needPair) {
-                        when (val res = currentPairer.pair(renderer, enteredCode, screens.deviceName())) {
-                            is PairAttempt.Paired -> res.pairing to null
-                            PairAttempt.WrongCode -> null to LiveResult.WrongCode
-                            PairAttempt.NotPairing -> null to LiveResult.NotPairing
-                            PairAttempt.TooManyTries -> null to LiveResult.TooManyTries
-                            PairAttempt.NoConnection -> null to LiveResult.NoConnection
+                try {
+                    before?.awaitClosed(WAIT_MS)
+                    wait(renderer)
+                    if (by != LiveWay.Quick) null to null
+                    else if (currentPairer != null) {
+                        if (needPair) {
+                            when (val res = currentPairer.pair(renderer, enteredCode, screens.deviceName())) {
+                                is PairAttempt.Paired -> res.pairing to null
+                                PairAttempt.WrongCode -> null to LiveResult.WrongCode
+                                PairAttempt.NotPairing -> null to LiveResult.NotPairing
+                                PairAttempt.TooManyTries -> null to LiveResult.TooManyTries
+                                PairAttempt.NoConnection -> null to LiveResult.NoConnection
+                                PairAttempt.Failed -> null to LiveResult.Failed
+                            }
+                        } else {
+                            runCatching { currentPairer.pairingFor(renderer.id) }.getOrNull() to null
                         }
                     } else {
-                        runCatching { currentPairer.pairingFor(renderer.id) }.getOrNull() to null
+                        pairing(enteredCode) to null
                     }
-                } else {
-                    pairing(enteredCode) to null
+                } catch (_: Exception) {
+                    null to LiveResult.Failed
                 }
             }
             if (mine != turn) return@launch // stopped before pairing finished
@@ -397,6 +402,8 @@ class LiveState(
                     pairedAuthFailures = 0
                     scope.launch(Dispatchers.IO) { runCatching { currentPairer.forget(currentTv.id) } }
                     paired = false
+                } else {
+                    result = LiveResult.NotAccepted
                 }
             }
         }

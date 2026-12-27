@@ -91,6 +91,7 @@ import com.ks.beam.resources.live_end_code
 import com.ks.beam.resources.live_end_failed
 import com.ks.beam.resources.live_end_lost
 import com.ks.beam.resources.live_end_no_connection
+import com.ks.beam.resources.live_end_not_accepted
 import com.ks.beam.resources.live_end_not_pairing
 import com.ks.beam.resources.live_end_on_tv
 import com.ks.beam.resources.live_end_permission
@@ -178,6 +179,7 @@ internal fun liveSentence(result: LiveResult): StringResource = when (result) {
     LiveResult.NoPermission -> Res.string.live_end_permission
     LiveResult.Failed -> Res.string.live_end_failed
     LiveResult.WrongCode -> Res.string.live_end_code
+    LiveResult.NotAccepted -> Res.string.live_end_not_accepted
     LiveResult.NotPairing -> Res.string.live_end_not_pairing
     LiveResult.TooManyTries -> Res.string.live_end_too_many_tries
     LiveResult.Busy -> Res.string.live_end_busy
