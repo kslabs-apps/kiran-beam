@@ -58,7 +58,7 @@ The same frames as an MPEG transport stream (PAT, PMT, PCR, PTS; no sound yet), 
 | Frames a second | Median | 95 % | Dropped |
 |---|---|---|---|
 | 15 | 12 ms | 20 ms | 0 |
-| 30 | 16 ms | 43 ms | 0 |
+| 30 (three runs) | 16 to 22 ms | 43 to 70 ms | 0 or 1 |
 | 60 | 111 ms | 189 ms | 190 of 720: the emulator's decoder cannot keep up |
 
 The slow way to the TV app's own player reported `PLAYING` after 1.1 seconds. **A real TV will differ,** and none of these numbers holds capture, encoding, Wi-Fi or the panel. Not tested yet: a real TV (32-bit), the projector.

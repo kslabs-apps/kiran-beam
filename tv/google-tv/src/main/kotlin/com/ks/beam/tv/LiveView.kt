@@ -55,6 +55,7 @@ class LiveView private constructor(private val onStart: () -> Unit) : LiveShow, 
     private val inputs = ArrayDeque<Int>()
     private val waiting = FrameQueue(maxFrames = 3, maxAgeMs = 100)
     private var failures = 0
+    private var asking = false
     private var lastTimeUs = 0L
     private val received = object : LinkedHashMap<Long, Long>() {
         override fun removeEldestEntry(eldest: Map.Entry<Long, Long>) = size > 120
@@ -215,11 +216,12 @@ class LiveView private constructor(private val onStart: () -> Unit) : LiveShow, 
 
     /** Asks for a keyframe until one is here. */
     private fun askForKey() {
-        if (work.hasCallbacks(askAgain)) return
+        if (asking) return
+        asking = true
         quick.requestKeyframe()
         work.postDelayed(askAgain, ASK_KEY_EVERY_MS)
     }
-    private val askAgain: Runnable = Runnable { if (codec != null && waiting.waitingForKey) askForKey() }
+    private val askAgain: Runnable = Runnable { asking = false; if (codec != null && waiting.waitingForKey) askForKey() }
 
     /** A new decoder, a few times; then the live screen ends. */
     private fun failed(what: String, e: Exception?) {
