@@ -1,15 +1,15 @@
 name: Release
 
-# The release workflow is shared by every KS-Suite Kotlin app and lives in ks-utility
-# (specs/release-workflow.md there). This file only names Kiran Beam's platforms.
+# Kiran Beam releases are split by platform (D111, ks-core specs/own-build.md):
 #
-#   Tag push vMAJOR.MINOR.PATCH   Builds every platform: the signed phone APK (sender), the signed
-#                                 Google TV APK (receiver, -google-tv.apk), their AABs, the macOS dmg
-#                                 and the Windows msi, then publishes the GitHub Release.
-#   Tag push <platform>-vX.Y.Z    android, google-tv, mac or windows: builds and releases only that
-#                                 platform, with its own version (KS-Suite specs/versioning-signing.md,
-#                                 "Platform tags"). Not marked latest.
-#   Manual run (rehearsal)        Builds and checks the version and platform given; never publishes.
+#   mac-vX.Y.Z / windows-vX.Y.Z        Desktop packages built on our own Mac and Windows PC via
+#                                      release-build.mjs and uploaded as a draft; GitHub only checks,
+#                                      approves, verifies the draft, signs SHA256SUMS, and publishes
+#                                      via own-release-publish.yml. Never builds at GitHub.
+#   android-vX.Y.Z / google-tv-vX.Y.Z  Signed phone/TV APK via kotlin-app-release.yml.
+#   vX.Y.Z / platform=all              Refused: always use a platform tag.
+#   Manual run (rehearsal)             Routes the chosen platform (mac, windows, android, google-tv)
+#                                      to the same workflow without publishing.
 
 on:
   push:
@@ -17,15 +17,15 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to rehearse, X.Y.Z. Builds, releases nothing."
+        description: "Version to rehearse, X.Y.Z. Builds/checks, releases nothing."
         required: true
         type: string
       platform:
-        description: "Platform to rehearse, as a platform tag would build it."
+        description: "Platform to rehearse (platform tags only; 'all' is refused)."
         required: false
         type: choice
-        options: [all, android, google-tv, mac, windows]
-        default: all
+        options: [android, google-tv, mac, windows, all]
+        default: android
 
 permissions:
   contents: read
@@ -35,15 +35,137 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Decides which release path to call; refuses plain vX.Y.Z and platform=all.
+  route:
+    name: Route release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.decide.outputs.mode }}
+      platform: ${{ steps.decide.outputs.platform }}
+      version: ${{ steps.decide.outputs.version }}
+    steps:
+      - name: Choose release path
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_PLATFORM: ${{ inputs.platform }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          # release-route script: begin
+          set -eu
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            platform="${INPUT_PLATFORM:-all}"
+            version="${INPUT_VERSION#v}"
+          else
+            case "$REF_NAME" in
+              mac-v*.*.*) platform="mac"; version="${REF_NAME#mac-v}" ;;
+              windows-v*.*.*) platform="windows"; version="${REF_NAME#windows-v}" ;;
+              android-v*.*.*) platform="android"; version="${REF_NAME#android-v}" ;;
+              google-tv-v*.*.*) platform="google-tv"; version="${REF_NAME#google-tv-v}" ;;
+              v*.*.*) platform="all"; version="${REF_NAME#v}" ;;
+              *)
+                echo "::error::Unsupported release tag '$REF_NAME'. Use mac-vX.Y.Z, windows-vX.Y.Z, android-vX.Y.Z, or google-tv-vX.Y.Z."
+                exit 1
+                ;;
+            esac
+          fi
+          case "$platform" in
+            mac|windows) mode="own" ;;
+            android|google-tv) mode="kotlin" ;;
+            all)
+              echo "::error::Plain vX.Y.Z (and platform=all) is disabled for Kiran Beam. Use platform tags: mac-vX.Y.Z, windows-vX.Y.Z, android-vX.Y.Z, or google-tv-vX.Y.Z."
+              exit 1
+              ;;
+            *)
+              echo "::error::Unsupported platform '$platform'. Use mac, windows, android, or google-tv."
+              exit 1
+              ;;
+          esac
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then
+            {
+              echo "mode=$mode"
+              echo "platform=$platform"
+              echo "version=$version"
+            } >> "$GITHUB_OUTPUT"
+          else
+            printf 'mode=%s\nplatform=%s\nversion=%s\n' "$mode" "$platform" "$version"
+          fi
+          # release-route script: end
+
+  # ---- Desktop (mac-v*, windows-v*): publish our own draft only, never build at GitHub ----------
+  own-check:
+    needs: route
+    if: needs.route.outputs.mode == 'own'
+    permissions:
+      contents: read
+      actions: read
+    uses: kslabs-apps/ks-core/.github/workflows/tauri-app-release-check.yml@release
+    with:
+      version: ${{ needs.route.outputs.version }}
+      platform: ${{ needs.route.outputs.platform }}
+      platforms: "mac windows"
+      changelog: ""
+      ci-workflow: "ci.yml"
+
+  own-approve:
+    needs: [route, own-check]
+    if: needs.route.outputs.mode == 'own' && needs.own-check.result == 'success'
+    permissions:
+      contents: read
+    uses: kslabs-apps/ks-core/.github/workflows/tauri-app-release-approve.yml@release
+    with:
+      variant: ${{ needs.own-check.outputs.variant }}
+      platform: ${{ needs.own-check.outputs.platform }}
+    secrets: inherit
+
+  own-proofs:
+    needs: [route, own-check]
+    if: needs.route.outputs.mode == 'own' && needs.own-check.result == 'success'
+    permissions:
+      contents: read
+      actions: read
+      statuses: read
+    uses: kslabs-apps/ks-core/.github/workflows/release-proofs.yml@release
+    with:
+      platforms: ${{ needs.own-check.outputs.platform }}
+      variant: ${{ needs.own-check.outputs.variant }}
+      target-sha: ${{ needs.own-check.outputs.production-commit || github.sha }}
+      ci-workflow: "ci.yml"
+
+  publish-own:
+    needs: [route, own-check, own-approve, own-proofs]
+    if: >-
+      needs.route.outputs.mode == 'own'
+      && needs.own-check.result == 'success'
+      && needs.own-approve.result == 'success'
+      && needs.own-proofs.result == 'success'
+    permissions:
+      contents: write
+      statuses: read
+    secrets: inherit
+    uses: kslabs-apps/ks-core/.github/workflows/own-release-publish.yml@release
+    with:
+      tag: ${{ needs.own-check.outputs.tag }}
+      version: ${{ needs.own-check.outputs.version }}
+      platform: ${{ needs.own-check.outputs.platform }}
+      rehearsal: ${{ needs.own-check.outputs.rehearsal == 'true' }}
+      ks-utility: ${{ needs.own-check.outputs.ks-utility }}
+      renamed-from: "KS Beam"
+
+  # ---- Android & Google TV (android-v*, google-tv-v*): keep on shared Kotlin release workflow ----
   release:
+    needs: route
+    if: needs.route.outputs.mode == 'kotlin'
     uses: kslabs-apps/ks-core/.github/workflows/kotlin-app-release.yml@release
     permissions:
       contents: write
       id-token: write
       attestations: write
     with:
-      version: ${{ inputs.version }}
-      platform: ${{ inputs.platform }}
+      version: ${{ needs.route.outputs.version }}
+      platform: ${{ needs.route.outputs.platform }}
       app-name: ks-beam
       display-name: Kiran Beam
       renamed-from: "KS Beam"
