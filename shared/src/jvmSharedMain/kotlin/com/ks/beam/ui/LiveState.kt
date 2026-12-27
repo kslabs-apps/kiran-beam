@@ -77,9 +77,9 @@ class LiveState(
     private val scope: CoroutineScope,
     private val makeWay: () -> (Renderer) -> Unit = { {} },
     private val onStarted: (Renderer) -> Unit = {},
-    private val quickAllowed: Boolean = DevOnlyCodePairing.allowed,
-    private val pairing: (String) -> LivePairing? = DevOnlyCodePairing::create,
     private val pairer: LivePairer? = null,
+    private val quickAllowed: Boolean = (pairer?.available == true) || DevOnlyCodePairing.allowed,
+    private val pairing: (String) -> LivePairing? = DevOnlyCodePairing::create,
 ) {
     /** The TV the entry was opened for; null while it is closed. */
     var tv by mutableStateOf<Renderer?>(null); private set

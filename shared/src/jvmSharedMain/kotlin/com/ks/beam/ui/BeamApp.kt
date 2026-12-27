@@ -290,23 +290,25 @@ private fun ColumnScope.DevicePanel(state: BeamState) {
     Button(
         onClick = state::chooseFileAndCast,
         enabled = state.selected != null && !state.starting,
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth().height(52.dp),
     ) {
         if (state.starting) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
             Spacer(Modifier.size(10.dp))
-            Text(stringResource(Res.string.cast_starting))
+            Text(stringResource(Res.string.cast_starting), fontWeight = FontWeight.SemiBold)
         } else {
-            Text(stringResource(Res.string.cast_choose_file))
+            Text(stringResource(Res.string.cast_choose_file), fontWeight = FontWeight.SemiBold)
         }
     }
     state.live?.let { live ->
         Spacer(Modifier.height(10.dp))
-        OutlinedButton(
+        FilledTonalButton(
             onClick = { state.selected?.let(live::open) },
             enabled = state.selected != null && !state.starting,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth().height(52.dp),
-        ) { Text(stringResource(Res.string.live_show)) }
+        ) { Text(stringResource(Res.string.live_show), fontWeight = FontWeight.Medium) }
     }
 }
 

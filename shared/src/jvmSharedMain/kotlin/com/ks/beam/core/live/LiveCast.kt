@@ -20,11 +20,12 @@ enum class LiveWay {
 
     companion object {
         /**
-         * Asks [renderer]; blocking. The quick way needs our app there and a pairing, which so far
-         * only DEV builds have. A device is refused only when it says that it plays sound or photos
-         * alone: the owner's projector names far fewer video formats than it plays.
+         * Asks [renderer]; blocking. The quick way needs our app there and safe pairing (`ks-sync`
+         * J-PAKE in release builds; `DevOnlyCodePairing` remains DEV-only). A device is refused only
+         * when it says that it plays sound or photos alone: the owner's projector names far fewer
+         * video formats than it plays.
          */
-        fun of(renderer: Renderer, quickAllowed: Boolean = DevOnlyCodePairing.allowed): LiveWay {
+        fun of(renderer: Renderer, quickAllowed: Boolean = LiveSyncNative.isAvailable() || DevOnlyCodePairing.allowed): LiveWay {
             if (quickAllowed && renderer.livePort != null) return Quick
             val url = renderer.connectionManagerUrl ?: return Slow
             val type = renderer.connectionManagerType ?: return Slow

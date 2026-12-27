@@ -48,7 +48,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.border
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -165,30 +169,66 @@ private fun Ready(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            // Every TV size lays out 960 x 540 dp; with the "over other apps" hint the banner is
-            // smaller so everything fits inside the margins.
-            // A newer version found by the daily check also takes room: with both, no banner.
+            // Every TV size lays out 960 x 540 dp; keep banner compact when pairing controls,
+            // overlay hint, or update notice are shown so nothing clips in English or Hindi.
             val notice = updates?.let { updateNoticeShown(it) } == true
-            val compact = !canShowOverApps || notice
+            val compact = !canShowOverApps || notice || hasLive
             if (canShowOverApps || !notice) {
                 Image(
                     painterResource(R.drawable.tv_banner), contentDescription = null,
-                    modifier = if (compact) Modifier.size(224.dp, 126.dp) else Modifier.size(320.dp, 180.dp),
+                    modifier = if (compact) Modifier.size(192.dp, 108.dp) else Modifier.size(300.dp, 168.dp),
                 )
-                Spacer(Modifier.height(if (compact) 20.dp else 32.dp))
+                Spacer(Modifier.height(if (compact) 14.dp else 28.dp))
             }
-            Text(stringResource(Res.string.receiver_ready), color = Color.White, fontSize = 44.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(16.dp))
+            Text(stringResource(Res.string.receiver_ready), color = Color.White, fontSize = if (compact) 38.sp else 44.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
             Text(
                 if (online) stringResource(Res.string.receiver_how_to, name) else stringResource(Res.string.receiver_no_network),
-                color = Color(0xFFC9C6D6), fontSize = 24.sp, textAlign = TextAlign.Center,
+                color = Color(0xFFC9C6D6), fontSize = if (compact) 20.sp else 23.sp, lineHeight = if (compact) 28.sp else 32.sp, textAlign = TextAlign.Center,
             )
             if (online && hasLive) {
                 Spacer(Modifier.height(14.dp))
                 if (liveCode != null) {
-                    Text(stringResource(Res.string.live_code, liveCode), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(4.dp))
-                    Text(stringResource(Res.string.live_code_pair_hint), color = Color(0xFFC9C6D6), fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center)
+                    val grouped = if (liveCode.length == 6) "${liveCode.substring(0, 3)} ${liveCode.substring(3)}" else liveCode
+                    Column(
+                        modifier = Modifier
+                            .background(Color(0xFF1A1924), RoundedCornerShape(16.dp))
+                            .border(1.dp, Color(0xFF322F45), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 28.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            stringResource(Res.string.live_code, grouped),
+                            color = Color.White,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            stringResource(Res.string.live_code_pair_hint),
+                            color = Color(0xFFB4B0C6),
+                            fontSize = 15.sp,
+                            lineHeight = 22.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else if (pairedDevices.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .background(Color(0xFF1C1B28), RoundedCornerShape(50))
+                            .border(1.dp, Color(0xFF35314C), RoundedCornerShape(50))
+                            .padding(horizontal = 18.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(Modifier.size(8.dp).background(Color(0xFF5CE0A0), CircleShape))
+                        Text(
+                            stringResource(Res.string.live_paired_device, pairedDevices.joinToString(", ") { it.name }),
+                            color = Color(0xFFE6E0FF), fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center,
+                        )
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 FlowRow(
@@ -196,34 +236,32 @@ private fun Ready(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     var pairFocused by remember { mutableStateOf(false) }
-                    Button(
+                    FilledTonalButton(
                         onClick = onShowPin,
-                        modifier = Modifier.heightIn(min = 48.dp).onFocusChanged { pairFocused = it.isFocused }
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = Color(0xFF2A2440),
+                            contentColor = Color(0xFFE6E0FF),
+                        ),
+                        modifier = Modifier.heightIn(min = 46.dp).onFocusChanged { pairFocused = it.isFocused }
                             .border(3.dp, if (pairFocused) Color.White else Color.Transparent, RoundedCornerShape(50)),
                         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
                     ) {
-                        Text(stringResource(if (liveCode == null) Res.string.live_pair_button else Res.string.live_pair_new_code), fontSize = 18.sp, lineHeight = 26.sp)
+                        Text(stringResource(if (liveCode == null) Res.string.live_pair_button else Res.string.live_pair_new_code), fontSize = 17.sp, lineHeight = 24.sp)
                     }
                     pairedDevices.forEach { peer ->
                         var forgetFocused by remember(peer.id) { mutableStateOf(false) }
                         val forgetLabel = stringResource(Res.string.live_forget_device)
                         val buttonText = if (pairedDevices.size == 1) forgetLabel else "$forgetLabel (${peer.name})"
-                        Button(
+                        OutlinedButton(
                             onClick = { onForgetDevice(peer.id) },
-                            modifier = Modifier.heightIn(min = 48.dp).onFocusChanged { forgetFocused = it.isFocused }
-                                .border(3.dp, if (forgetFocused) Color.White else Color.Transparent, RoundedCornerShape(50)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFDCD8EB)),
+                            modifier = Modifier.heightIn(min = 46.dp).onFocusChanged { forgetFocused = it.isFocused }
+                                .border(3.dp, if (forgetFocused) Color.White else Color(0xFF3E3A54), RoundedCornerShape(50)),
                             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                         ) {
-                            Text(buttonText, fontSize = 16.sp, lineHeight = 24.sp, maxLines = 1)
+                            Text(buttonText, fontSize = 16.sp, lineHeight = 22.sp, maxLines = 1)
                         }
                     }
-                }
-                if (pairedDevices.isNotEmpty() && liveCode == null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        stringResource(Res.string.live_paired_device, pairedDevices.joinToString(", ") { it.name }),
-                        color = Color(0xFFC9C6D6), fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center,
-                    )
                 }
             }
             // Without "Display over other apps" a cast cannot come forward while another app is on

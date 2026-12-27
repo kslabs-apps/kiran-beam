@@ -1,6 +1,7 @@
 package com.ks.beam.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -42,6 +44,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -217,15 +221,38 @@ private fun ColumnScope.Choices(state: LiveState, tv: String) {
     if (state.choice == LiveChoice.Window) Apps(state)
     if (state.displays.size > 1 && (state.choice == LiveChoice.Part || state.choice == LiveChoice.Whole)) Screens(state)
     if (state.choice == LiveChoice.Part) Frame(state)
-    Text(stringResource(if (state.phone) Res.string.live_phone_asks else if (state.bySystem) Res.string.live_second_by_system else about(state.choice)))
+    Text(
+        stringResource(if (state.phone) Res.string.live_phone_asks else if (state.bySystem) Res.string.live_second_by_system else about(state.choice)),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
     if (state.way == LiveWay.Quick && !state.bySystem && state.paired) {
-        Spacer(Modifier.height(12.dp))
-        Quiet(stringResource(Res.string.live_paired_ready, tv))
+        Spacer(Modifier.height(14.dp))
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(Modifier.size(8.dp).background(Color(0xFF4CD693), CircleShape))
+                Text(
+                    stringResource(Res.string.live_paired_ready, tv),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+        }
     }
     if (state.needsCode) {
         Spacer(Modifier.height(16.dp))
         OutlinedTextField(
             value = state.code, onValueChange = state::typeCode, singleLine = true,
+            shape = CardShape,
             label = { Text(stringResource(Res.string.live_code_field)) },
             supportingText = { Text(stringResource(Res.string.live_code_hint)) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -260,8 +287,8 @@ private fun ChoiceCard(state: LiveState, choice: LiveChoice, modifier: Modifier)
         border = when {
             focused -> BorderStroke(3.dp, colors.onSurface)
             chosen -> BorderStroke(2.dp, colors.primary)
-            !offered -> BorderStroke(1.dp, colors.outlineVariant)
-            else -> null
+            !offered -> BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f))
+            else -> BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.5f))
         },
         modifier = modifier.clip(CardShape).selectable(
             selected = chosen, enabled = offered, role = Role.RadioButton, interactionSource = source,
@@ -269,8 +296,12 @@ private fun ChoiceCard(state: LiveState, choice: LiveChoice, modifier: Modifier)
         ),
     ) {
         Column(Modifier.padding(16.dp)) {
-            Text(stringResource(name(choice)), style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.height(4.dp))
+            Text(
+                stringResource(name(choice)),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(6.dp))
             Text(stringResource(hint), style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -377,19 +408,53 @@ private const val STEP = 20.0
 @Composable
 private fun ColumnScope.Showing(state: LiveState, tv: String) {
     val starting = state.phase == LivePhase.Starting
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-        if (starting) {
-            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            Spacer(Modifier.size(10.dp))
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = if (starting) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.secondaryContainer,
+        border = BorderStroke(1.dp, if (starting) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (starting) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+            } else {
+                Box(Modifier.size(8.dp).background(Color(0xFF4CD693), CircleShape))
+            }
+            Text(
+                stringResource(if (starting) Res.string.live_starting else Res.string.live_showing, tv),
+                style = MaterialTheme.typography.labelLarge,
+                color = if (starting) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSecondaryContainer,
+            )
         }
-        Text(stringResource(if (starting) Res.string.live_starting else Res.string.live_showing, tv), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    Spacer(Modifier.height(6.dp))
-    Title(state.window?.takeIf { state.choice == LiveChoice.Window }?.let(::title) ?: stringResource(if (state.phone) Res.string.live_phone else name(state.choice)), Modifier.padding(bottom = 12.dp))
+    Spacer(Modifier.height(14.dp))
+    Surface(
+        shape = CardShape,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(18.dp)) {
+            Title(
+                state.window?.takeIf { state.choice == LiveChoice.Window }?.let(::title)
+                    ?: stringResource(if (state.phone) Res.string.live_phone else name(state.choice)),
+                Modifier.padding(bottom = 8.dp),
+            )
+            Text(
+                stringResource(if (state.phone) Res.string.live_phone_showing else about(state.choice)),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    Spacer(Modifier.height(14.dp))
     if (state.lost) Notice(stringResource(Res.string.live_lost), bad = true)
     if (state.way == LiveWay.Slow) Notice(stringResource(Res.string.live_watch_only))
     if (state.choice == LiveChoice.Part) Frame(state)
-    Text(stringResource(if (state.phone) Res.string.live_phone_showing else about(state.choice)))
 }
 
 @Composable
@@ -419,7 +484,9 @@ private fun Notice(text: String, bad: Boolean = false) {
 
 @Composable
 private fun MainButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(onClick, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = enabled) { Text(text) }
+    Button(onClick, Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = CardShape, enabled = enabled) {
+        Text(text, fontWeight = FontWeight.SemiBold)
+    }
 }
 
 private val CardShape = RoundedCornerShape(12.dp)

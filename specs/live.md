@@ -7,7 +7,7 @@ tags: [live, screen, google-tv, dlna, h264]
 
 # Live screen
 
-Code: `shared/src/jvmSharedMain/kotlin/com/ks/beam/core/live/`; the TV's side `tv/google-tv/.../LiveView.kt`. Only the JDK and Android are used. **Trial, DEV builds only:** the pairing of a release is still missing (section 2).
+Code: `shared/src/jvmSharedMain/kotlin/com/ks/beam/core/live/`; the TV's side `tv/google-tv/.../LiveView.kt`. Only the JDK, Android, and `ks-sync` (`com.ks:utility-sync`, J-PAKE pairing) are used.
 
 A capture (`ScreenSource`, `LiveScreen.kt`) gives H.264 frames without B-frames, and a keyframe when asked. `LiveCast` puts one capture and one way together; nothing is captured before the TV has accepted.
 
@@ -32,7 +32,7 @@ One TCP connection from the sender to the TV, `TCP_NODELAY`, small system buffer
 
 Then format (size, SPS, PPS) and frames go to the TV; seen, keyframe wanted and stop come back; each side says "alive" every second.
 
-- **Pairing:** so far `DevOnlyCodePairing`, a 6-digit code on the TV's ready screen. It is weak: who records the connection can try all codes. It exists only with `-PksVariant=dev`; release tasks refuse that switch, and the TV app also needs a debuggable build. A release neither listens nor announces. **ks-sync's pairing (J-PAKE) replaces it before any release.** After five wrong codes the TV shows a new one.
+- **Pairing:** `ks-sync` J-PAKE (`KsSyncNative`) runs once per device pair with `PairingGuard` (2 minutes, 3 tries on the TV; 10 joins/hour on the sender). Both sides keep only the 32-byte `tokenHash(token)` inside OS-backed storage (macOS Keychain, Windows DPAPI, Android Keystore), never in plain settings. Each connection derives fresh `toTv`/`toSender` AES-128-GCM keys from that secret and both 32-byte nonces. Later connections ask for no code; the TV offers **Forget this device**. `DevOnlyCodePairing` stays strictly DEV-only (`-PksVariant=dev`) and is never used in release builds.
 - **Limits, checked before memory is taken:** 4 MB a message to the TV, 1 KB before it has accepted and for all answers; 3 seconds for the greeting; 4 connections; one sender at a time.
 - **A slow connection** never collects old frames. When the TV has not said within 120 ms that a frame arrived, frames wait (at most 6, at most 120 ms), then all are dropped and a keyframe is asked for once the way is free.
 - **Lost:** 3 seconds of silence or a broken connection. The sender tries again for 10 seconds with new keys; the TV keeps the last picture meanwhile. Then both end.
@@ -61,7 +61,7 @@ The same frames as an MPEG transport stream (PAT, PMT, PCR, PTS; no sound yet), 
 - **Stopping:** the orange button that stays on screen, an item in the system's menu bar, ⌘. and Esc in Kiran Beam, and the entry itself. The computer and its display stay awake while something is shown.
 - A cast and a showing never both run: each waits until the other has told its TV to stop.
 - Every `LiveResult` has its own sentence (`liveSentence`).
-- The code field belongs to the quick way, so a release has neither.
+- The code field appears only for an unpaired TV on the quick way; paired devices reconnect with no code.
 
 ### On a phone
 

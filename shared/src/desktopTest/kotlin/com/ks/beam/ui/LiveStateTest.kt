@@ -500,15 +500,64 @@ class LiveStateTest {
         }
     }
 
-    /** The guard: a build without -PksVariant=dev never takes the quick way, whatever the TV announces. */
-    @Test fun aReleaseBuildNeverOffersTheQuickWay() = Tv().use { tv ->
+    /** Release builds never use DevOnlyCodePairing; they offer the quick way only through safe ks-sync pairing. */
+    @Test fun aReleaseBuildUsesSafePairingOnlyAndNeverDevOnlyCode() = Tv().use { tv ->
+        // Without a safe pairer, release builds refuse DevOnlyCodePairing and fall back to Slow.
         withBeam(FakeScreens()) { state ->
             val live = state.live!!
             live.openFor(tv.renderer())
             assertEquals(LiveWay.Slow, on { live.way })
             assertFalse(on { live.needsCode }, "no code field")
             assertEquals(SecondScreen.TooLate, on { live.second })
+            assertFalse(DevOnlyCodePairing.allowed)
             assertNull(DevOnlyCodePairing.create("123456"))
+        }
+        // With a safe LivePairer available, release builds offer the quick way without DevOnlyCodePairing.
+        val fakePairer = object : com.ks.beam.core.live.LivePairer {
+            override val available = true
+            private val pairedIds = mutableSetOf<String>()
+            override fun isPaired(tvId: String) = tvId in pairedIds
+            override fun pairingFor(tvId: String) = if (tvId in pairedIds) DevOnlyCodePairing("123456") else null
+            override fun pair(tv: Renderer, pin: String, deviceName: String): com.ks.beam.core.live.PairAttempt {
+                return if (pin == "123456") {
+                    pairedIds += tv.id
+                    com.ks.beam.core.live.PairAttempt.Paired(DevOnlyCodePairing("123456"))
+                } else com.ks.beam.core.live.PairAttempt.WrongCode
+            }
+            override fun forget(tvId: String) { pairedIds -= tvId }
+        }
+        val platform = object : BeamPlatform {
+            override val live: LiveScreens = FakeScreens()
+            override val livePairer = fakePairer
+            override val settings = object : SettingsStore {
+                private val values = mutableMapOf<String, String>()
+                override fun getString(key: String) = values[key]
+                override fun putString(key: String, value: String) { values[key] = value }
+            }
+            override val systemLanguages = listOf("en")
+            override suspend fun pickMedia(): MediaSource? = null
+            @Composable override fun ProvideLanguage(language: String, content: @Composable () -> Unit) = content()
+        }
+        val scope = CoroutineScope(SupervisorJob() + main)
+        val state = on { BeamState(platform, scope) }
+        try {
+            val live = state.live!!
+            live.openFor(tv.renderer())
+            assertEquals(LiveWay.Quick, on { live.way })
+            assertTrue(on { live.needsCode })
+            on { live.choose(LiveChoice.Whole); live.typeCode("123456"); live.start() }
+            waitFor("paired and shown") { live.phase == LivePhase.Showing }
+            assertTrue(on { live.paired })
+            on { live.stop() }
+            live.awaitStopped()
+            // Re-open the same TV: no code asked!
+            live.openFor(tv.renderer())
+            assertTrue(on { live.paired })
+            assertFalse(on { live.needsCode })
+            assertFalse(DevOnlyCodePairing.allowed)
+        } finally {
+            on { state.stop(); state.live?.giveWay() }
+            scope.cancel()
         }
     }
 

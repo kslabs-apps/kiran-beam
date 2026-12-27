@@ -1,7 +1,6 @@
 package com.ks.beam.tv
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -16,7 +15,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.ks.beam.android.AndroidSecretBox
-import com.ks.beam.core.live.DevOnlyCodePairing
 import com.ks.beam.core.live.FrameQueue
 import com.ks.beam.core.live.H264
 import com.ks.beam.core.live.KsSyncPairer
@@ -450,11 +448,10 @@ class LiveView private constructor(
 
         /**
          * Creates the live receiver backed by `ks-sync` J-PAKE pairing and Android Keystore storage.
-         * Release enablement moves in Commit 3; DEV-only guard stays here for Commit 2.
+         * Release builds offer the quick way with safe pairing; `DevOnlyCodePairing` stays DEV-only
+         * and is never used here.
          */
         fun create(context: Context, onStart: () -> Unit): LiveView? {
-            val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-            if (!debuggable || !DevOnlyCodePairing.allowed) return null
             if (!LiveSyncNative.ensureLoaded()) {
                 Log.w(TAG, "libks_sync not loaded; live receiver disabled")
                 return null
