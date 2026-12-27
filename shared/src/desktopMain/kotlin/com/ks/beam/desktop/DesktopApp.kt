@@ -36,7 +36,10 @@ import androidx.compose.ui.window.rememberWindowState
 import com.ks.beam.core.MediaSource
 import com.ks.beam.core.Mime
 import com.ks.beam.core.live.LiveBuild
+import com.ks.beam.core.live.LiveSyncNative
+import com.ks.beam.desktop.live.KsLive
 import com.ks.beam.resources.Res
+import com.ks.utility.sync.KsSyncNative
 import com.ks.beam.resources.live_showing
 import com.ks.beam.resources.live_stop
 import com.ks.beam.ui.BeamApp
@@ -291,14 +294,24 @@ private fun acceptDroppedFiles(window: ComposeWindow) {
 
 /**
  * CI's start-up check of a packaged build (`KS_BEAM_SMOKE_TEST=<file>`): once the window is up, the
- * keep-awake is taken and released (the native calls through JNA), "ok" is written to the file and
- * the app quits. Never set in normal use.
+ * keep-awake is taken and released (the native calls through JNA), both live native libraries
+ * (`kslive` via JNA and `ks_sync` via JNI) are loaded and exercised harmlessly, "ok" is written to
+ * the file and the app quits. Never set in normal use.
  */
 private fun smokeTest(options: DesktopOptions) {
     val path = System.getenv("KS_BEAM_SMOKE_TEST")?.takeIf { it.isNotBlank() } ?: return
     val result = runCatching {
         options.keepAwake().close()
         checkNotNull(appIcon) { "the window icon is missing" }
+        // Harmless, non-prompting native checks for ProGuard-shrunk release bundles.
+        KsLive.load().ks_live_can_add_screen()
+        check(LiveSyncNative.ensureLoaded()) { "ks_sync native library did not load" }
+        val pin = KsSyncNative.newPin()
+        try {
+            check(pin.size == 6 && pin.all { it.toInt() in '0'.code..'9'.code }) { "ks_sync newPin returned invalid PIN" }
+        } finally {
+            pin.fill(0)
+        }
         // macOS: Now Playing starts and stops (it returns null if its native calls fail).
         if (System.getProperty("os.name").startsWith("Mac")) {
             val media = options.mediaSession(SmokeSession) ?: error("Now Playing did not start")

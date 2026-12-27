@@ -97,6 +97,7 @@
   "live.endPermission": "Kiran Beam may not read the screen. Press Start to see how to allow it.",
   "live.endFailed": "The screen couldn't be shown. Press Start to try again.",
   "live.endCode": "That is not the code on the TV. Type the one it shows now.",
+  "live.endForgotten": "The TV no longer knows this device. Type the code it shows now.",
   "live.endNotAccepted": "The TV did not accept this device. Press Start to try again.",
   "live.endNotPairing": "This TV isn't showing a pairing code right now. On the TV, choose \"Pair a device\", then type the code.",
   "live.endTooManyTries": "Too many pairing tries this hour (10 max). Wait a while, then press \"Pair a device\" on the TV and try again.",

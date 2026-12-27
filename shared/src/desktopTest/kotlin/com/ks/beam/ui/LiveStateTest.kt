@@ -638,6 +638,7 @@ class LiveStateTest {
             assertEquals(1, probes)
             assertTrue(on { live.storeUnavailable })
             assertEquals(LiveWay.Slow, on { live.way })
+            assertFalse(on { live.needsCode }, "store unavailable must never ask for a pairing code")
 
             shouldFail = false
             on { live.retryStore() }
@@ -647,6 +648,24 @@ class LiveStateTest {
             on { state.stop(); state.live?.giveWay(); state.live?.awaitStopped() }
             scope.cancel()
         }
+    }
+
+    @Test fun unavailableStoreNeverFallsBackToDevCodePairing() {
+        assertFalse(
+            LiveState.resolveAllowQuick(
+                quickAllowed = null,
+                status = com.ks.beam.core.live.PairerStatus.UnavailableNow("busy"),
+                devAllowed = true,
+            ),
+            "DEV builds must behave like prod (watch-only, no code field) when the secure store is unavailable",
+        )
+        assertTrue(
+            LiveState.resolveAllowQuick(
+                quickAllowed = null,
+                status = com.ks.beam.core.live.PairerStatus.Never,
+                devAllowed = true,
+            ),
+        )
     }
 
     @Test fun singleWrongCodeKeepsPairingAndSecondDropsIt() = Tv().use { tv ->
@@ -672,9 +691,9 @@ class LiveStateTest {
             waitFor("first not accepted") { live.result == LiveResult.NotAccepted && live.phase == LivePhase.Choosing }
             assertTrue(on { live.paired })
             assertTrue(forgotten.isEmpty())
-            // Second WrongCode drops the saved pairing.
+            // Second rejection drops the saved pairing and asks for the TV's current code with forgotten wording.
             on { live.start() }
-            waitFor("second wrong code") { live.result == LiveResult.WrongCode && !live.paired }
+            waitFor("second rejection forgotten") { live.result == LiveResult.PairingForgotten && !live.paired && live.needsCode }
             waitFor("forgotten off main thread") { forgotten.isNotEmpty() }
             assertEquals(listOf(tv.renderer().id), forgotten)
         } finally {

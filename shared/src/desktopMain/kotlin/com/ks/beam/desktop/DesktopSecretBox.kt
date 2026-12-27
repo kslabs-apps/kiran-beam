@@ -227,23 +227,27 @@ object DesktopSecretBox {
         fun forget(reference: String) = Unit
 
         private fun call(operation: String, input: String, missingExitCode: Int?): String {
-            val catchCrypto = if (missingExitCode != null) {
-                "catch [System.Security.Cryptography.CryptographicException]{exit $missingExitCode}" +
-                    "catch [System.FormatException]{exit $missingExitCode}"
-            } else {
-                ""
-            }
-            val script = "\$ErrorActionPreference='Stop';" +
-                "try{" +
-                "[void][Reflection.Assembly]::LoadWithPartialName('System.Security');" +
-                "\$given=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());" +
-                "\$made=[Security.Cryptography.ProtectedData]::$operation(\$given,\$null,'CurrentUser');" +
-                "[Console]::Out.Write([Convert]::ToBase64String(\$made))" +
-                "}$catchCrypto"
+            val script = dpapiScript(operation, missingExitCode)
             val root = System.getenv("SystemRoot") ?: "C:\\Windows"
             val tool = "$root\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
             return runTool(listOf(tool, "-NoProfile", "-NonInteractive", "-Command", script), input, missingExitCode).trim()
                 .ifEmpty { throw IOException("Windows DPAPI returned empty value") }
+        }
+    }
+
+    /** PowerShell 5.1 rejects a bare `try{...}` without `catch`/`finally`; only wrap when catching missing keys. */
+    internal fun dpapiScript(operation: String, missingExitCode: Int?): String {
+        val body = "[void][Reflection.Assembly]::LoadWithPartialName('System.Security');" +
+            "\$given=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());" +
+            "\$made=[Security.Cryptography.ProtectedData]::$operation(\$given,\$null,'CurrentUser');" +
+            "[Console]::Out.Write([Convert]::ToBase64String(\$made))"
+        return if (missingExitCode != null) {
+            "\$ErrorActionPreference='Stop';" +
+                "try{$body}" +
+                "catch [System.Security.Cryptography.CryptographicException]{exit $missingExitCode}" +
+                "catch [System.FormatException]{exit $missingExitCode}"
+        } else {
+            "\$ErrorActionPreference='Stop';$body"
         }
     }
 }

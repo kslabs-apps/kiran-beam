@@ -17,6 +17,8 @@ enum class LiveResult {
     WrongCode,
     /** A paired device was not accepted once; keep pairing so the user can retry once. */
     NotAccepted,
+    /** A paired device was rejected twice (e.g. forgotten on the TV); local pairing was dropped. */
+    PairingForgotten,
     /** The TV is not showing a pairing code right now (already paired or expired). */
     NotPairing,
     /** The sender reached the limit of 10 pairing tries per hour. */

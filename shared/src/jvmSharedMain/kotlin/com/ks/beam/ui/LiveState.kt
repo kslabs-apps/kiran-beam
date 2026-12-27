@@ -179,7 +179,7 @@ class LiveState(
                     else -> PairerStatus.Never
                 }
                 val resolvedPairer = (status as? PairerStatus.Ready)?.pairer
-                val allowQuick = quickAllowed ?: (resolvedPairer?.available == true || DevOnlyCodePairing.allowed)
+                val allowQuick = resolveAllowQuick(quickAllowed, status)
                 val isAlreadyPaired = resolvedPairer?.let { runCatching { it.isPaired(renderer.id) }.getOrDefault(false) } == true
                 val asked = LiveWay.of(renderer, allowQuick)
                 val can = runCatching { screens.source.canAddScreen() }.getOrDefault(false)
@@ -402,6 +402,7 @@ class LiveState(
                     pairedAuthFailures = 0
                     scope.launch(Dispatchers.IO) { runCatching { currentPairer.forget(currentTv.id) } }
                     paired = false
+                    result = LiveResult.PairingForgotten
                 } else {
                     result = LiveResult.NotAccepted
                 }
@@ -435,6 +436,16 @@ class LiveState(
         /** Smaller than this nothing can be read on a TV. */
         const val LEAST_WIDTH = 160.0
         const val LEAST_HEIGHT = 90.0
+
+        /** When the OS secure store is unavailable, never fall back to DEV code pairing either. */
+        internal fun resolveAllowQuick(
+            quickAllowed: Boolean?,
+            status: PairerStatus,
+            devAllowed: Boolean = DevOnlyCodePairing.allowed,
+        ): Boolean = quickAllowed ?: (
+            (status as? PairerStatus.Ready)?.pairer?.available == true ||
+                (devAllowed && status !is PairerStatus.UnavailableNow)
+            )
 
         /** In the middle, in the TV's shape, so that nothing is cut off by black bars. */
         internal fun firstPart(size: LiveSize): LiveArea {
