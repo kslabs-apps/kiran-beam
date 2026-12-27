@@ -27,22 +27,28 @@ class ReleaseRouteTest {
     }
 
     private fun runRoute(eventName: String, refName: String, inputPlatform: String = "", inputVersion: String = ""): Pair<Int, Map<String, String>> {
-        val pb = ProcessBuilder(shellExecutable(), "-c", routeScript).redirectErrorStream(true)
-        pb.environment().apply {
-            put("EVENT_NAME", eventName)
-            put("REF_NAME", refName)
-            put("INPUT_PLATFORM", inputPlatform)
-            put("INPUT_VERSION", inputVersion)
-            remove("GITHUB_OUTPUT")
+        val scriptFile = File.createTempFile("ks-beam-route-", ".sh")
+        try {
+            scriptFile.writeText(routeScript + "\n", Charsets.UTF_8)
+            val pb = ProcessBuilder(shellExecutable(), scriptFile.absolutePath).redirectErrorStream(true)
+            pb.environment().apply {
+                put("EVENT_NAME", eventName)
+                put("REF_NAME", refName)
+                put("INPUT_PLATFORM", inputPlatform)
+                put("INPUT_VERSION", inputVersion)
+                remove("GITHUB_OUTPUT")
+            }
+            val proc = pb.start()
+            val out = proc.inputStream.bufferedReader().readText().replace("\r\n", "\n")
+            assertTrue(proc.waitFor(10, TimeUnit.SECONDS), "route script timed out")
+            val code = proc.exitValue()
+            val map = out.lineSequence()
+                .filter { '=' in it && !it.startsWith("::") }
+                .associate { it.substringBefore('=') to it.substringAfter('=') }
+            return code to (map + ("__raw" to out))
+        } finally {
+            scriptFile.delete()
         }
-        val proc = pb.start()
-        val out = proc.inputStream.bufferedReader().readText().replace("\r\n", "\n")
-        assertTrue(proc.waitFor(10, TimeUnit.SECONDS), "route script timed out")
-        val code = proc.exitValue()
-        val map = out.lineSequence()
-            .filter { '=' in it && !it.startsWith("::") }
-            .associate { it.substringBefore('=') to it.substringAfter('=') }
-        return code to (map + ("__raw" to out))
     }
 
     @Test fun allFiveTagKindsRouteCorrectly() {
