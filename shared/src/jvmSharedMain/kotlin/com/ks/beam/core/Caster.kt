@@ -95,7 +95,7 @@ class Cast(
         check(!closed) { "The cast was stopped before it started" }
         // Some renderers refuse a new address while playing; stopping first is harmless.
         if (stopFirst) runCatching { transport.stop() }
-        transport.setUri(url, Didl.item(media.name, url, media.mimeType, media.length))
+        transport.setUri(url, Didl.item(media.name, url, media.mimeType, media.length, media.live))
         transport.play()
     }
 

@@ -11,6 +11,9 @@ interface MediaSource {
     /** Size in bytes; the file server needs it for Content-Length and ranges. */
     val length: Long
 
+    /** A stream made while it is sent (specs/live.md): no [length], and it cannot be sought in. */
+    val live: Boolean get() = false
+
     /** A stream positioned at [offset]. */
     fun openAt(offset: Long): InputStream
 
@@ -58,9 +61,17 @@ object Didl {
     const val DLNA_FEATURES =
         "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
 
-    /** DIDL-Lite metadata for one item (specs/casting.md, section 3). */
-    fun item(title: String, url: String, mime: String, size: Long): String {
-        val upnpClass = when (Mime.kind(mime)) {
+    /**
+     * For a live stream: no seeking (`OP=00`), and the flags "sender sets the pace", "start and end
+     * move on" (s0 and sN increase), "streaming" and "DLNA 1.5". Not "may be paused at will"
+     * (connection stalling): a player must keep reading.
+     */
+    const val LIVE_FEATURES =
+        "DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=8D100000000000000000000000000000"
+
+    /** DIDL-Lite metadata for one item (specs/casting.md, section 3); a [live] one has no size. */
+    fun item(title: String, url: String, mime: String, size: Long, live: Boolean = false): String {
+        val upnpClass = if (live) "object.item.videoItem.videoBroadcast" else when (Mime.kind(mime)) {
             MediaKind.Video -> "object.item.videoItem"
             MediaKind.Audio -> "object.item.audioItem.musicTrack"
             MediaKind.Photo -> "object.item.imageItem.photo"
@@ -71,7 +82,7 @@ object Didl {
             "<item id=\"0\" parentID=\"-1\" restricted=\"1\">" +
             "<dc:title>${xmlEscape(title)}</dc:title>" +
             "<upnp:class>$upnpClass</upnp:class>" +
-            "<res protocolInfo=\"http-get:*:$mime:$DLNA_FEATURES\" size=\"$size\">${xmlEscape(url)}</res>" +
+            "<res protocolInfo=\"http-get:*:$mime:${if (live) LIVE_FEATURES else DLNA_FEATURES}\"${if (live) "" else " size=\"$size\""}>${xmlEscape(url)}</res>" +
             "</item></DIDL-Lite>"
     }
 }

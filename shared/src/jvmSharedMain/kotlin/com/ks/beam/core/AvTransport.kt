@@ -92,27 +92,33 @@ class RenderingControl(private val url: String, private val type: String, privat
 }
 
 /**
- * Sends one UPnP SOAP action to [url] (service [type], instance 0); returns its out-arguments. A
+ * Sends one UPnP SOAP action to [url] (service [type], instance 0; ConnectionManager has no
+ * [instance]); returns its out-arguments. A
  * failure of the connection itself (often a kept-alive connection the TV already closed) is tried
  * once more; the TV refusing the action (a UPnP error) is not.
  */
-internal fun soapCall(url: String, type: String, action: String, args: List<Pair<String, String>>, timeoutMs: Int): Map<String, String> =
+internal fun soapCall(
+    url: String, type: String, action: String, args: List<Pair<String, String>>, timeoutMs: Int, instance: Boolean = true,
+): Map<String, String> =
     try {
-        soapCallOnce(url, type, action, args, timeoutMs)
+        soapCallOnce(url, type, action, args, timeoutMs, instance)
     } catch (e: UpnpException) {
         throw e
     } catch (e: ResponseTooLargeException) {
         throw e
     } catch (e: IOException) {
-        soapCallOnce(url, type, action, args, timeoutMs)
+        soapCallOnce(url, type, action, args, timeoutMs, instance)
     }
 
-private fun soapCallOnce(url: String, type: String, action: String, args: List<Pair<String, String>>, timeoutMs: Int): Map<String, String> {
+private fun soapCallOnce(
+    url: String, type: String, action: String, args: List<Pair<String, String>>, timeoutMs: Int, instance: Boolean,
+): Map<String, String> {
     val body = buildString {
         append("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
         append("<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" ")
         append("s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>")
-        append("<u:$action xmlns:u=\"$type\"><InstanceID>0</InstanceID>")
+        append("<u:$action xmlns:u=\"$type\">")
+        if (instance) append("<InstanceID>0</InstanceID>")
         for ((name, value) in args) append("<$name>${xmlEscape(value)}</$name>")
         append("</u:$action></s:Body></s:Envelope>")
     }.toByteArray(Charsets.UTF_8)

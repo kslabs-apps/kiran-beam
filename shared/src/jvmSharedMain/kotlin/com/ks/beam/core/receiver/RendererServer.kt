@@ -1,9 +1,11 @@
 package com.ks.beam.core.receiver
 
 import com.ks.beam.core.AvTransport
+import com.ks.beam.core.DeviceDescription
 import com.ks.beam.core.HttpRequest
 import com.ks.beam.core.Mime
 import com.ks.beam.core.firstText
+import com.ks.beam.core.live.LiveWire
 import com.ks.beam.core.respond
 import com.ks.beam.core.safeXml
 import com.ks.beam.core.xmlEscape
@@ -49,6 +51,8 @@ class RendererServer(
     private val udn: String,
     private val target: PlaybackTarget,
     bindAddress: InetAddress,
+    /** Where this TV takes a live screen (specs/live.md); null when it does not. */
+    private val livePort: Int? = null,
 ) : AutoCloseable {
     // Listens on every interface (a TV may have Wi-Fi and Ethernet, an emulator is reached through
     // adb forward on localhost) and announces [bindAddress] as its location.
@@ -213,7 +217,7 @@ class RendererServer(
 <modelName>Kiran Beam</modelName>
 <modelDescription>Kiran Beam receiver</modelDescription>
 <UDN>$udn</UDN>
-<dlna:X_DLNADOC>DMR-1.50</dlna:X_DLNADOC>
+<dlna:X_DLNADOC>DMR-1.50</dlna:X_DLNADOC>${liveElement()}
 <serviceList>
 <service><serviceType>$AVT</serviceType><serviceId>urn:upnp-org:serviceId:AVTransport</serviceId><SCPDURL>/avt.xml</SCPDURL><controlURL>/avt/control</controlURL><eventSubURL>/avt/event</eventSubURL></service>
 <service><serviceType>$CM</serviceType><serviceId>urn:upnp-org:serviceId:ConnectionManager</serviceId><SCPDURL>/cm.xml</SCPDURL><controlURL>/cm/control</controlURL><eventSubURL>/cm/event</eventSubURL></service>
@@ -222,6 +226,10 @@ class RendererServer(
 </device>
 </root>
 """
+
+    private fun liveElement() = livePort?.let {
+        "\n<ks:${DeviceDescription.LIVE_ELEMENT} xmlns:ks=\"${DeviceDescription.LIVE_NAMESPACE}\" version=\"${LiveWire.VERSION}\">$it</ks:${DeviceDescription.LIVE_ELEMENT}>"
+    }.orEmpty()
 
     private fun OutputStream.xml(text: String) =
         respond(200, "OK", "text/xml; charset=\"utf-8\"", text.toByteArray(Charsets.UTF_8))

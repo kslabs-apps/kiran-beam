@@ -1,5 +1,6 @@
 package com.ks.beam.core
 
+import com.ks.beam.core.live.LiveWire
 import org.w3c.dom.Element
 import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
@@ -22,6 +23,11 @@ data class Renderer(
     val renderingControlType: String? = null,
     /** The address of its device description, to find it again without a search; empty when unknown. */
     val location: String = "",
+    /** ConnectionManager: which formats the device says it plays. */
+    val connectionManagerUrl: String? = null,
+    val connectionManagerType: String? = null,
+    /** Where Kiran Beam on the TV takes a live screen (specs/live.md); null for every other device. */
+    val livePort: Int? = null,
 ) {
     /** The renderer's host, used to pick the local interface that reaches it. */
     val host: String get() = URI(avTransportUrl).host
@@ -40,6 +46,7 @@ object DeviceDescription {
 
         var avt: Pair<String, String>? = null // control URL to service type
         var rc: Pair<String, String>? = null
+        var cm: Pair<String, String>? = null
         val services = root.getElementsByTagNameNS("*", "service")
         for (i in 0 until services.length) {
             val service = services.item(i) as Element
@@ -49,6 +56,7 @@ object DeviceDescription {
             when {
                 type.contains(":service:AVTransport:") && avt == null -> avt = url to type
                 type.contains(":service:RenderingControl:") && rc == null -> rc = url to type
+                type.contains(":service:ConnectionManager:") && cm == null -> cm = url to type
             }
         }
         if (avt != null) {
@@ -62,10 +70,23 @@ object DeviceDescription {
                 renderingControlUrl = rc?.first,
                 renderingControlType = rc?.second,
                 location = location,
+                connectionManagerUrl = cm?.first,
+                connectionManagerType = cm?.second,
+                livePort = livePort(device),
             )
         }
         return null
     }
+
+    /** The port our own TV app announces, when it speaks a version of the live connection we know. */
+    private fun livePort(device: Element): Int? {
+        val e = device.getElementsByTagNameNS(LIVE_NAMESPACE, LIVE_ELEMENT).item(0) as? Element ?: return null
+        if (e.getAttribute("version") != LiveWire.VERSION.toString()) return null
+        return e.textContent.trim().toIntOrNull()?.takeIf { it in 1..65535 }
+    }
+
+    const val LIVE_NAMESPACE = "urn:kslabs-apps:beam-live"
+    const val LIVE_ELEMENT = "X_KSLIVE"
 
     /** Fetches and parses the description at [location]; null on any failure. */
     fun fetch(location: String, timeoutMs: Int = 3000): Renderer? = runCatching {

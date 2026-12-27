@@ -1,6 +1,7 @@
 package com.ks.beam.core
 
 import java.io.BufferedInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.DatagramSocket
@@ -29,6 +30,7 @@ class MediaServer(
     }
     private val files = ConcurrentHashMap<String, MediaSource>()
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "ks-beam-http").apply { isDaemon = true } }
+    private val liveSockets: MutableSet<Socket> = ConcurrentHashMap.newKeySet()
     @Volatile private var closed = false
 
     /** True once a renderer has asked for a published file: nothing on the way here blocks it. */
@@ -59,6 +61,8 @@ class MediaServer(
         closed = true
         files.clear()
         runCatching { server.close() }
+        // A player that has stopped reading without hanging up would hold its live stream for good.
+        liveSockets.forEach { runCatching { it.close() } }
         pool.shutdownNow()
     }
 
@@ -75,6 +79,7 @@ class MediaServer(
         val media = if (segments.size >= 3 && segments[1] == "m") files[segments[2]] else null
         if (media == null) return respond(out, 404, "Not Found")
         asked = true
+        if (media.live) return serveLive(media, method, socket, out)
 
         val total = media.length
         val range = headers["range"]?.let { parseRange(it, total) }
@@ -104,6 +109,28 @@ class MediaServer(
         out.flush()
     }
 
+    /** A stream without an end: no length, no ranges; the connection closes when it is over. */
+    private fun serveLive(media: MediaSource, method: String, socket: Socket, out: OutputStream) {
+        socket.tcpNoDelay = true
+        socket.sendBufferSize = LIVE_BUFFER // what waits here only makes the picture later
+        val head = "HTTP/1.1 200 OK\r\nContent-Type: ${media.mimeType}\r\nAccept-Ranges: none\r\nCache-Control: no-cache\r\n" +
+            "transferMode.dlna.org: Streaming\r\ncontentFeatures.dlna.org: ${Didl.LIVE_FEATURES}\r\nConnection: close\r\n\r\n"
+        if (method == "HEAD") return out.write(head.toByteArray(Charsets.US_ASCII))
+        liveSockets += socket
+        try {
+            val stream = try { media.openAt(0) } catch (_: IOException) { return respond(out, 503, "Service Unavailable") }
+            stream.use {
+                if (closed) return
+                out.write(head.toByteArray(Charsets.US_ASCII))
+                copy(it, out, Long.MAX_VALUE)
+            }
+        } catch (_: IOException) {
+            // The player hung up: normal.
+        } finally {
+            liveSockets -= socket
+        }
+    }
+
     private fun respond(out: OutputStream, code: Int, reason: String, extra: String = "") {
         out.write("HTTP/1.1 $code $reason\r\n${extra}Content-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
         out.flush()
@@ -111,6 +138,7 @@ class MediaServer(
 
     companion object {
         private val random = SecureRandom()
+        private const val LIVE_BUFFER = 128 * 1024
 
         /**
          * `bytes=a-b`, `bytes=a-` or `bytes=-n` against a file of [total] bytes; the inclusive

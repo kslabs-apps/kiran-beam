@@ -110,8 +110,10 @@ class SsdpAdvertiser(
 }
 
 /** A running receiver: the control server plus its SSDP announcements. */
-class Receiver(name: String, udn: String, target: PlaybackTarget, bindAddress: InetAddress, ssdpPort: Int = 1900) : AutoCloseable {
-    val server = RendererServer(name, udn, target, bindAddress)
+class Receiver(
+    name: String, udn: String, target: PlaybackTarget, bindAddress: InetAddress, ssdpPort: Int = 1900, livePort: Int? = null,
+) : AutoCloseable {
+    val server = RendererServer(name, udn, target, bindAddress, livePort)
     val advertiser = SsdpAdvertiser(server.location, udn, ssdpPort)
 
     override fun close() {
