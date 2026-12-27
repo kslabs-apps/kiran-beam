@@ -8,7 +8,7 @@
 # identity: the certificate's SHA-1 (from scripts/mac/import-cert.sh) or "-" for an ad hoc
 # signature (the default; the grants then do not survive an update). Hardened runtime, no
 # timestamp server (a self-signed certificate has none), and no entitlements unless a file with them is
-# given: Kiran Beam has none, Kiran Beam needs the one for the microphone.
+# given: Kiran Beam needs only the JVM Hardened Runtime entitlements in scripts/mac/entitlements.plist.
 # Nested code never gets them.
 set -eu
 APP=${1:?app bundle}

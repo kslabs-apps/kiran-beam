@@ -56,6 +56,10 @@ interface BeamPlatform {
     /** Safe one-time pairing store (ks-sync J-PAKE + OS secret storage); null in tests that supply a mock. */
     val livePairer: com.ks.beam.core.live.LivePairer? get() = null
 
+    /** Opens the safe pairing store off the UI thread; defaults to [livePairer] when provided. */
+    fun openLivePairer(): com.ks.beam.core.live.PairerStatus =
+        livePairer?.let { com.ks.beam.core.live.PairerStatus.Ready(it) } ?: com.ks.beam.core.live.PairerStatus.Never
+
     /** KS Beam's updates from its GitHub releases (the "App updates" section); null in tests. */
     val updater: com.ks.beam.update.UpdateService? get() = null
 

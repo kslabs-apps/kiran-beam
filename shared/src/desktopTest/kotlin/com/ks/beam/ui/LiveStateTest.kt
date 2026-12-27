@@ -70,7 +70,7 @@ class LiveStateTest {
     private fun withLive(screens: FakeScreens, test: (LiveState) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + main)
         val state = LiveState(screens, scope, quickAllowed = true, pairing = { DevOnlyCodePairing(it) })
-        try { test(state) } finally { on { state.giveWay() }; scope.cancel() }
+        try { test(state) } finally { on { state.giveWay() }; state.awaitStopped(); scope.cancel() }
     }
 
     private fun LiveState.openFor(tv: Renderer) {
@@ -387,6 +387,7 @@ class LiveStateTest {
             assertEquals(1, screens.shared)
             assertTrue(screens.calls.indexOf("prepare") < screens.calls.indexOf("start"), "read before the user agreed")
             on { state.stop() }
+            state.awaitStopped()
             screens.assertFree()
             assertEquals(1, screens.calls.count { it == "prepare" })
         }
@@ -459,6 +460,7 @@ class LiveStateTest {
             assertNull(on { state.live!!.tv }, "the entry closes")
             assertFalse(on { state.live!!.busy })
             waitFor("the film") { state.cast?.media?.name == "film.mp4" }
+            state.live!!.awaitStopped()
             screens.assertFree()
             Thread.sleep(500)
             assertEquals("Play", commands(tv).last(), "the showing's stop came after the film's play: ${commands(tv)}")
@@ -601,6 +603,85 @@ class LiveStateTest {
     }
 
     @Test fun withoutAScreenSourceThereIsNoEntry() = withBeam(null) { assertNull(it.live) }
+
+    @Test fun storeIsNotProbedAtConstructionAndTransientFailureCanBeRetried() = Tv().use { tv ->
+        var probes = 0
+        var shouldFail = true
+        val fakePairer = object : com.ks.beam.core.live.LivePairer {
+            override val available = true
+            override fun isPaired(tvId: String) = false
+            override fun pairingFor(tvId: String) = null
+            override fun pair(tv: Renderer, pin: String, deviceName: String) = com.ks.beam.core.live.PairAttempt.WrongCode
+            override fun forget(tvId: String) {}
+        }
+        val platform = object : BeamPlatform {
+            override val live: LiveScreens = FakeScreens()
+            override fun openLivePairer(): com.ks.beam.core.live.PairerStatus {
+                probes++
+                return if (shouldFail) com.ks.beam.core.live.PairerStatus.UnavailableNow("busy")
+                else com.ks.beam.core.live.PairerStatus.Ready(fakePairer)
+            }
+            override val settings = object : SettingsStore {
+                override fun getString(key: String): String? = null
+                override fun putString(key: String, value: String) {}
+            }
+            override val systemLanguages = listOf("en")
+            override suspend fun pickMedia(): MediaSource? = null
+            @Composable override fun ProvideLanguage(language: String, content: @Composable () -> Unit) = content()
+        }
+        val scope = CoroutineScope(SupervisorJob() + main)
+        val state = on { BeamState(platform, scope) }
+        try {
+            assertEquals(0, probes, "must not probe secure store during window construction")
+            val live = state.live!!
+            live.openFor(tv.renderer())
+            assertEquals(1, probes)
+            assertTrue(on { live.storeUnavailable })
+            assertEquals(LiveWay.Slow, on { live.way })
+
+            shouldFail = false
+            on { live.retryStore() }
+            waitFor("retried to quick way") { live.way == LiveWay.Quick && !live.storeUnavailable }
+            assertEquals(2, probes)
+        } finally {
+            on { state.stop(); state.live?.giveWay(); state.live?.awaitStopped() }
+            scope.cancel()
+        }
+    }
+
+    @Test fun singleWrongCodeKeepsPairingAndSecondDropsIt() = Tv().use { tv ->
+        val pairedIds = mutableSetOf(tv.renderer().id)
+        val forgotten = mutableListOf<String>()
+        val fakePairer = object : com.ks.beam.core.live.LivePairer {
+            override val available = true
+            override fun isPaired(tvId: String) = tvId in pairedIds
+            override fun pairingFor(tvId: String) = DevOnlyCodePairing("999999")
+            override fun pair(tv: Renderer, pin: String, deviceName: String) = com.ks.beam.core.live.PairAttempt.WrongCode
+            override fun forget(tvId: String) {
+                pairedIds -= tvId
+                forgotten += tvId
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + main)
+        val live = LiveState(FakeScreens(), scope, pairer = fakePairer)
+        try {
+            live.openFor(tv.renderer())
+            assertTrue(on { live.paired })
+            // First WrongCode keeps the pairing so the user can retry once.
+            on { live.choose(LiveChoice.Whole); live.start() }
+            waitFor("first wrong code") { live.result == LiveResult.WrongCode && live.phase == LivePhase.Choosing }
+            assertTrue(on { live.paired })
+            assertTrue(forgotten.isEmpty())
+            // Second WrongCode drops the saved pairing.
+            on { live.start() }
+            waitFor("second wrong code") { live.result == LiveResult.WrongCode && !live.paired }
+            waitFor("forgotten off main thread") { forgotten.isNotEmpty() }
+            assertEquals(listOf(tv.renderer().id), forgotten)
+        } finally {
+            on { live.giveWay(); live.awaitStopped() }
+            scope.cancel()
+        }
+    }
 
     @Test fun everyEndHasItsOwnSentence() {
         assertEquals(LiveResult.entries.size, LiveResult.entries.map { liveSentence(it).key }.toSet().size)

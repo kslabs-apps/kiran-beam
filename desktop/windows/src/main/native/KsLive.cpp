@@ -464,7 +464,7 @@ private:
     }
 
     void loop() {
-        int64_t last = 0, resized = 0;
+        int64_t last = 0, resized = 0, lastHide = nowUs();
         bool sharpen = false;
         SIZE coming = {};
         for (;;) {
@@ -476,7 +476,11 @@ private:
                 // Windows does not always tell that a captured window was closed.
                 if (!stopping && what == KsWhatWindow && !IsWindow((HWND)(intptr_t)target)) { stopping = true; reason = KsEndWindowClosed; }
                 if (stopping) return;
-                if (what != KsWhatWindow) hideOwnWindows(hiddenWindows);
+                int64_t checkNow = nowUs();
+                if (what != KsWhatWindow && checkNow - lastHide >= 500000) {
+                    hideOwnWindows(hiddenWindows);
+                    lastHide = checkNow;
+                }
                 if (!something() && !resized && !sharpen) continue;
                 int64_t early = last + kLeastGapUs - nowUs();
                 if (early > 0) { // the newest picture after the gap, not the first

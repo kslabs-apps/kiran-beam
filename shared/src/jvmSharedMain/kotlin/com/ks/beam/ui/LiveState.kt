@@ -14,6 +14,7 @@ import com.ks.beam.core.live.LiveWay
 import com.ks.beam.core.live.LiveWhat
 import com.ks.beam.core.live.LiveWindow
 import com.ks.beam.core.live.PairAttempt
+import com.ks.beam.core.live.PairerStatus
 import com.ks.beam.core.live.ScreenSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,8 +79,9 @@ class LiveState(
     private val makeWay: () -> (Renderer) -> Unit = { {} },
     private val onStarted: (Renderer) -> Unit = {},
     private val pairer: LivePairer? = null,
-    private val quickAllowed: Boolean = (pairer?.available == true) || DevOnlyCodePairing.allowed,
+    private val quickAllowed: Boolean? = null,
     private val pairing: (String) -> LivePairing? = DevOnlyCodePairing::create,
+    private val pairerProvider: (() -> PairerStatus)? = null,
 ) {
     /** The TV the entry was opened for; null while it is closed. */
     var tv by mutableStateOf<Renderer?>(null); private set
@@ -106,6 +108,11 @@ class LiveState(
     var result by mutableStateOf<LiveResult?>(null); private set
     /** True when the chosen TV is already paired with this device (no code needed). */
     var paired by mutableStateOf(false); private set
+    /** True when the OS secure store failed transiently and can be retried. */
+    var storeUnavailable by mutableStateOf(false); private set
+
+    private var activePairer: LivePairer? = pairer
+    private var pairedAuthFailures = 0
 
     /** The outline's stop button, in the interface's language. */
     var stopLabel: String = ""
@@ -152,7 +159,9 @@ class LiveState(
         result = null
         way = null
         code = ""
-        paired = pairer?.isPaired(renderer.id) == true
+        paired = false
+        storeUnavailable = false
+        pairedAuthFailures = 0
         choice = screens.choices.first()
         scope.launch {
             val found = withContext(Dispatchers.IO) { runCatching { screens.source.displays() }.getOrDefault(emptyList()) }
@@ -163,13 +172,35 @@ class LiveState(
             loadWindows()
         }
         scope.launch {
-            val (asked, can) = withContext(Dispatchers.IO) {
-                LiveWay.of(renderer, quickAllowed) to runCatching { screens.source.canAddScreen() }.getOrDefault(false)
+            val opened = withContext(Dispatchers.IO) {
+                val status = when {
+                    pairer != null -> PairerStatus.Ready(pairer)
+                    pairerProvider != null -> runCatching { pairerProvider.invoke() }.getOrElse { PairerStatus.UnavailableNow(it.message) }
+                    else -> PairerStatus.Never
+                }
+                val resolvedPairer = (status as? PairerStatus.Ready)?.pairer
+                val allowQuick = quickAllowed ?: (resolvedPairer?.available == true || DevOnlyCodePairing.allowed)
+                val isAlreadyPaired = resolvedPairer?.let { runCatching { it.isPaired(renderer.id) }.getOrDefault(false) } == true
+                val asked = LiveWay.of(renderer, allowQuick)
+                val can = runCatching { screens.source.canAddScreen() }.getOrDefault(false)
+                val transientError = status is PairerStatus.UnavailableNow && renderer.livePort != null
+                Triple(resolvedPairer to isAlreadyPaired, asked to can, transientError)
             }
             if (mine != turn) return@launch
+            activePairer = opened.first.first
+            paired = opened.first.second
+            val (asked, can) = opened.second
             way = asked
+            storeUnavailable = opened.third
             second = if (screens.connectSecondScreen != null) SecondScreen.BySystem else if (!can) SecondScreen.NotOnThisComputer else if (asked == LiveWay.Quick) SecondScreen.Offered else SecondScreen.TooLate
         }
+    }
+
+    /** Retries opening the OS secure store after a transient error. */
+    fun retryStore() {
+        val current = tv ?: return
+        if (busy) return
+        open(current)
     }
 
     /** Back to the list of TVs. */
@@ -282,21 +313,24 @@ class LiveState(
         val lock = runCatching { screens.keepAwake() }.getOrNull()
         awake = AutoCloseable { prepared.close(); lock?.close() }
         val enteredCode = code
-        val needPair = by == LiveWay.Quick && pairer != null && !paired
+        val currentPairer = activePairer
+        val needPair = by == LiveWay.Quick && currentPairer != null && !paired
         scope.launch {
             val (resolvedPairing, failReason) = withContext(Dispatchers.IO) {
                 before?.awaitClosed(WAIT_MS)
                 wait(renderer)
                 if (by != LiveWay.Quick) null to null
-                else if (pairer != null) {
+                else if (currentPairer != null) {
                     if (needPair) {
-                        when (val res = pairer.pair(renderer, enteredCode, screens.deviceName())) {
+                        when (val res = currentPairer.pair(renderer, enteredCode, screens.deviceName())) {
                             is PairAttempt.Paired -> res.pairing to null
                             PairAttempt.WrongCode -> null to LiveResult.WrongCode
+                            PairAttempt.NotPairing -> null to LiveResult.NotPairing
+                            PairAttempt.TooManyTries -> null to LiveResult.TooManyTries
                             PairAttempt.NoConnection -> null to LiveResult.NoConnection
                         }
                     } else {
-                        pairer.pairingFor(renderer.id) to null
+                        runCatching { currentPairer.pairingFor(renderer.id) }.getOrNull() to null
                     }
                 } else {
                     pairing(enteredCode) to null
@@ -305,9 +339,12 @@ class LiveState(
             if (mine != turn) return@launch // stopped before pairing finished
             if (failReason != null) return@launch finish(failReason)
             if (by == LiveWay.Quick && resolvedPairing == null) {
-                return@launch finish(if (pairer != null) LiveResult.WrongCode else LiveResult.Failed)
+                return@launch finish(if (currentPairer != null) LiveResult.WrongCode else LiveResult.Failed)
             }
-            if (needPair && pairer != null) paired = true
+            if (needPair && currentPairer != null) {
+                paired = true
+                pairedAuthFailures = 0
+            }
             val c = LiveCast(
                 renderer, screens.source, what, by, screens.deviceName(), resolvedPairing,
                 onLost = { now -> scope.launch { if (mine == turn) lost = now } },
@@ -324,6 +361,7 @@ class LiveState(
 
     private fun shown(what: LiveWhat) {
         phase = LivePhase.Showing
+        pairedAuthFailures = 0
         if (what is LiveWhat.Part) area?.let { cast?.move(it) } // moved while the TV was asked
         val o = outline ?: runCatching { screens.outline(what, ::fromOutline) { scope.launch { stop() } } }.getOrNull()
         outline = o
@@ -352,9 +390,14 @@ class LiveState(
         if (why == LiveResult.WrongCode) {
             code = "" // the TV may show a new one
             val currentTv = tv
-            if (paired && currentTv != null && pairer != null) {
-                pairer.forget(currentTv.id)
-                paired = false
+            val currentPairer = activePairer
+            if (paired && currentTv != null && currentPairer != null) {
+                // Retry once before dropping a saved pairing on a single WrongCode.
+                if (++pairedAuthFailures >= 2) {
+                    pairedAuthFailures = 0
+                    scope.launch(Dispatchers.IO) { runCatching { currentPairer.forget(currentTv.id) } }
+                    paired = false
+                }
             }
         }
         refreshWindows()

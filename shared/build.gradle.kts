@@ -155,7 +155,7 @@ abstract class KsSyncHostTask @javax.inject.Inject constructor(private val exec:
         exec.exec {
             workingDir = crateDir.get().asFile
             environment("CARGO_TARGET_DIR", targetDir.get().asFile.path)
-            commandLine(cargo, "build", "--release", "--target", triple)
+            commandLine(cargo, "build", "--release", "--locked", "--target", triple)
         }
         val built = File(targetDir.get().asFile, "$triple/release/$fileName")
         val out = outputDir.get().asFile.apply { mkdirs() }

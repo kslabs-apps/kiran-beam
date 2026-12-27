@@ -99,7 +99,7 @@ abstract class SyncAndroidLibrariesTask @javax.inject.Inject constructor(
                 environment("CARGO_TARGET_${envPrefix}_LINKER", cc)
                 environment("CARGO_TARGET_${envPrefix}_AR", ar.absolutePath)
                 environment("RUSTFLAGS", "-C link-arg=-Wl,-z,max-page-size=16384")
-                commandLine(cargo, "build", "--release", "--target", triple)
+                commandLine(cargo, "build", "--release", "--locked", "--target", triple)
             }
             val dest = File(outputDir.get().asFile, "$abi/libks_sync.so")
             dest.parentFile.mkdirs()

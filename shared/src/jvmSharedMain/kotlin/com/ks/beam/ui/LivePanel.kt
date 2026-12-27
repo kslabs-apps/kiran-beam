@@ -91,9 +91,11 @@ import com.ks.beam.resources.live_end_code
 import com.ks.beam.resources.live_end_failed
 import com.ks.beam.resources.live_end_lost
 import com.ks.beam.resources.live_end_no_connection
+import com.ks.beam.resources.live_end_not_pairing
 import com.ks.beam.resources.live_end_on_tv
 import com.ks.beam.resources.live_end_permission
 import com.ks.beam.resources.live_end_stopped
+import com.ks.beam.resources.live_end_too_many_tries
 import com.ks.beam.resources.live_end_window
 import com.ks.beam.resources.live_frame
 import com.ks.beam.resources.live_frame_keys
@@ -111,6 +113,7 @@ import com.ks.beam.resources.live_paired_ready
 import com.ks.beam.resources.live_phone
 import com.ks.beam.resources.live_phone_asks
 import com.ks.beam.resources.live_phone_showing
+import com.ks.beam.resources.live_retry_store
 import com.ks.beam.resources.live_screen
 import com.ks.beam.resources.live_screen_number
 import com.ks.beam.resources.live_second
@@ -123,6 +126,7 @@ import com.ks.beam.resources.live_showing
 import com.ks.beam.resources.live_start
 import com.ks.beam.resources.live_starting
 import com.ks.beam.resources.live_stop
+import com.ks.beam.resources.live_store_unavailable
 import com.ks.beam.resources.live_title
 import com.ks.beam.resources.live_watch_only
 import com.ks.beam.resources.live_whole
@@ -174,6 +178,8 @@ internal fun liveSentence(result: LiveResult): StringResource = when (result) {
     LiveResult.NoPermission -> Res.string.live_end_permission
     LiveResult.Failed -> Res.string.live_end_failed
     LiveResult.WrongCode -> Res.string.live_end_code
+    LiveResult.NotPairing -> Res.string.live_end_not_pairing
+    LiveResult.TooManyTries -> Res.string.live_end_too_many_tries
     LiveResult.Busy -> Res.string.live_end_busy
     LiveResult.NoConnection -> Res.string.live_end_no_connection
     LiveResult.NetworkLost -> Res.string.live_end_lost
@@ -200,6 +206,12 @@ private fun ColumnScope.Choices(state: LiveState, tv: String) {
         TextButton(onClick = state::leave) { Text(stringResource(Res.string.common_back)) }
     }
     state.result?.let { Notice(stringResource(liveSentence(it)), bad = it != LiveResult.Stopped && it != LiveResult.StoppedOnTv) }
+    if (state.storeUnavailable) {
+        Notice(stringResource(Res.string.live_store_unavailable), bad = true)
+        TextButton(onClick = state::retryStore, modifier = Modifier.padding(bottom = 8.dp)) {
+            Text(stringResource(Res.string.live_retry_store))
+        }
+    }
     when (state.way) {
         null -> Quiet(stringResource(Res.string.live_asking))
         LiveWay.None -> return Notice(stringResource(Res.string.live_no_video), bad = true)

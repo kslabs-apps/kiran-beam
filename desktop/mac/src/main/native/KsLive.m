@@ -315,8 +315,11 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
             });
         }];
     }
-    // macOS may show a new screen as a copy of the first one; keep retrying until unmirrored.
-    if (_what == KsWhatSecondScreen && !_apart) [self ensureUnmirrored];
+    // macOS may mirror the virtual display at any time; unmirror whenever it is in a mirror set.
+    if (_what == KsWhatSecondScreen && CGDisplayIsInMirrorSet(_target)) {
+        _apart = NO;
+        [self ensureUnmirrored];
+    }
     // Kiran Beam had no window when the capture began, and has one now: leave it out too.
     if ((_what == KsWhatWhole || _what == KsWhatPart) && !_leftOut && ownWindowShown()) {
         _leftOut = YES;

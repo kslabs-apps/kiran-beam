@@ -62,7 +62,7 @@ abstract class SyncMacLibraryTask @Inject constructor(private val exec: ExecOper
         exec.exec {
             workingDir = crateDir.get().asFile
             environment("CARGO_TARGET_DIR", targetDir.get().asFile.path)
-            commandLine(cargo, "build", "--release", "--target", "aarch64-apple-darwin")
+            commandLine(cargo, "build", "--release", "--locked", "--target", "aarch64-apple-darwin")
         }
         val out = File(dir, "libks_sync.dylib")
         File(targetDir.get().asFile, "aarch64-apple-darwin/release/libks_sync.dylib").copyTo(out, overwrite = true)

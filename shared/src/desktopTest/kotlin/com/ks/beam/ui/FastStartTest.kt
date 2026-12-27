@@ -163,9 +163,10 @@ class FastStartTest {
                     state.castMedia(BytesMedia("waiting.mp4", ByteArray(4096)))
                     state.search()
                     assertTrue(waitFor { state.nothingFound }, "an empty search was not reported")
-                    answers += "uuid:1234-abcd" to tv.location // the TV is switched on
+                    // While searching again with no TV yet, the explanation stays visible.
                     assertTrue(waitFor { state.searching })
                     assertTrue(state.nothingFound, "the explanation went away while searching again")
+                    answers += "uuid:1234-abcd" to tv.location // the TV is switched on
                     assertTrue(waitFor { state.cast != null }, "the waiting file was not cast: ${state.error}")
                     assertTrue(waitFor { !state.searching && !state.nothingFound })
                 }

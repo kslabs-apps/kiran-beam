@@ -15,6 +15,10 @@ enum class LiveResult {
     Stopped, StoppedOnTv, WindowClosed, NoPermission, Failed,
     /** The code typed is not the one on the TV. */
     WrongCode,
+    /** The TV is not showing a pairing code right now (already paired or expired). */
+    NotPairing,
+    /** The sender reached the limit of 10 pairing tries per hour. */
+    TooManyTries,
     /** The TV shows another device's screen. */
     Busy,
     NoConnection, NetworkLost;
@@ -175,11 +179,7 @@ class QuickSender(
         return send(out, seal)
     }
 
-    private fun shortName(): ByteArray {
-        var n = name
-        while (n.toByteArray().size > LiveWire.MAX_NAME) n = n.dropLast(1)
-        return n.toByteArray()
-    }
+    private fun shortName(): ByteArray = LivePairingStore.capUtf8(name, LiveWire.MAX_NAME).toByteArray(Charsets.UTF_8)
 
     private fun send(out: java.io.OutputStream, seal: LiveSeal): LiveResult? {
         var sentFormat: LiveFormat? = null

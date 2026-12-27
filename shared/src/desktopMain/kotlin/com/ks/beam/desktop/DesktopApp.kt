@@ -83,8 +83,23 @@ private class DesktopPlatform(
     override val live: LiveScreens?,
 ) : BeamPlatform {
     override val settings: SettingsStore = PrefsSettings()
-    override val livePairer: com.ks.beam.core.live.LivePairer? by lazy {
-        runCatching { DesktopSecretBox.openStore()?.let { com.ks.beam.core.live.KsSyncPairer(it) } }.getOrNull()
+    @Volatile private var cachedPairer: com.ks.beam.core.live.LivePairer? = null
+
+    /** Never probes PowerShell/Keychain at startup; transient failures are not cached so retries work. */
+    override fun openLivePairer(): com.ks.beam.core.live.PairerStatus {
+        cachedPairer?.let { return com.ks.beam.core.live.PairerStatus.Ready(it) }
+        if (!com.ks.beam.core.live.LiveSyncNative.ensureLoaded()) return com.ks.beam.core.live.PairerStatus.Never
+        return synchronized(this) {
+            cachedPairer?.let { return@synchronized com.ks.beam.core.live.PairerStatus.Ready(it) }
+            try {
+                val store = DesktopSecretBox.openStore() ?: return@synchronized com.ks.beam.core.live.PairerStatus.Never
+                val pairer = com.ks.beam.core.live.KsSyncPairer(store)
+                cachedPairer = pairer
+                com.ks.beam.core.live.PairerStatus.Ready(pairer)
+            } catch (e: Exception) {
+                com.ks.beam.core.live.PairerStatus.UnavailableNow(e.message)
+            }
+        }
     }
     override val extraRenderers: List<String> = listOfNotNull(System.getenv("KS_BEAM_RENDERER")?.takeIf { it.isNotBlank() })
     var window: Frame? = null

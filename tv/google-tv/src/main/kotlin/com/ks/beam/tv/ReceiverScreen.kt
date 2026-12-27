@@ -70,6 +70,7 @@ import com.ks.beam.resources.Res
 import com.ks.beam.resources.live_code
 import com.ks.beam.resources.live_code_pair_hint
 import com.ks.beam.resources.live_forget_device
+import com.ks.beam.resources.live_forget_failed
 import com.ks.beam.resources.live_from
 import com.ks.beam.resources.live_lost
 import com.ks.beam.resources.live_pair_button
@@ -128,6 +129,7 @@ fun ReceiverScreen(
                     name, online, languageChoice, onLanguage, canShowOverApps, onAllowOverApps, updates,
                     liveCode = live?.code,
                     pairedDevices = live?.pairedDevices.orEmpty(),
+                    forgetFailed = live?.forgetFailed == true,
                     hasLive = live != null,
                     onShowPin = { live?.showPin() },
                     onForgetDevice = { live?.forgetDevice(it) },
@@ -153,6 +155,7 @@ private fun Ready(
     updates: UpdateService?,
     liveCode: String?,
     pairedDevices: List<PairedPeer> = emptyList(),
+    forgetFailed: Boolean = false,
     hasLive: Boolean = false,
     onShowPin: () -> Unit = {},
     onForgetDevice: (String) -> Unit = {},
@@ -234,6 +237,16 @@ private fun Ready(
                             color = Color(0xFFE6E0FF), fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center,
                         )
                     }
+                }
+                if (forgetFailed) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(Res.string.live_forget_failed),
+                        color = Color(0xFFFFB4AB),
+                        fontSize = 15.sp,
+                        lineHeight = 22.sp,
+                        textAlign = TextAlign.Center,
+                    )
                 }
                 Spacer(Modifier.height(10.dp))
                 FlowRow(

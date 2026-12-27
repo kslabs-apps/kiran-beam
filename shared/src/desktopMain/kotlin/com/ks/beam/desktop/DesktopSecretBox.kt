@@ -38,18 +38,31 @@ object DesktopSecretBox {
 
     fun openStore(dev: Boolean = LiveBuild.DEV): LivePairingStore? {
         val os = System.getProperty("os.name").orEmpty()
-        val folderName = if (dev) "Kiran Beam DEV" else "Kiran Beam"
-        val dir = when {
-            os.startsWith("Mac") -> File(System.getProperty("user.home"), "Library/Application Support/$folderName")
-            os.startsWith("Windows") -> File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), folderName)
-            else -> return null
-        }
+        val dir = storeDirectory(os, dev) ?: return null
         val box = create(
             service = if (dev) "com.ks.beam.dev.live" else "com.ks.beam.live",
             refFile = File(dir, "live-master.ref").toPath(),
             os = os,
         ) ?: return null
         return LivePairingStore(File(dir, "live-pairing.enc"), box)
+    }
+
+    /** Pairing files stay outside the Windows install folder so MSI upgrades never remove them. */
+    internal fun storeDirectory(
+        os: String = System.getProperty("os.name").orEmpty(),
+        dev: Boolean = LiveBuild.DEV,
+        userHome: String = System.getProperty("user.home"),
+        appData: String? = System.getenv("APPDATA"),
+    ): File? = when {
+        os.startsWith("Mac") -> {
+            val folderName = if (dev) "Kiran Beam DEV" else "Kiran Beam"
+            File(userHome, "Library/Application Support/$folderName")
+        }
+        os.startsWith("Windows") -> {
+            val root = appData?.takeIf { it.isNotBlank() } ?: File(userHome, "AppData/Roaming").path
+            File(root, if (dev) "com.ks.beam.dev" else "com.ks.beam")
+        }
+        else -> null
     }
 
     internal fun create(service: String, refFile: Path, os: String): SecretBox? {

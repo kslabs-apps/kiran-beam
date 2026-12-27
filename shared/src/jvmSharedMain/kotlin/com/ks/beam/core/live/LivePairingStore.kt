@@ -55,18 +55,26 @@ class LivePairingStore(
 
     private fun ensureLoaded() {
         if (loaded) return
-        loaded = true
-        if (!file.isFile) return
-        val plain = try {
-            box.unwrap(file.readBytes())
-        } catch (_: Exception) {
+        if (!file.isFile) {
+            loaded = true
             return
+        }
+        val sealed = file.readBytes()
+        val plain = try {
+            box.unwrap(sealed)
+        } catch (e: IOException) {
+            throw e
+        } catch (e: Exception) {
+            throw IOException("Could not open pairing store", e)
         }
         try {
             decode(plain)
-        } catch (_: Exception) {
+            loaded = true
+        } catch (e: Exception) {
             devices.clear()
             ownKey = null
+            if (e is IOException) throw e
+            throw IOException("Pairing store is unreadable", e)
         } finally {
             plain.fill(0)
         }
@@ -78,7 +86,14 @@ class LivePairingStore(
         ownKey?.let { return it.copyOf() }
         val made = generate()
         ownKey = made.copyOf()
-        save()
+        try {
+            save()
+        } catch (e: Exception) {
+            ownKey?.fill(0)
+            ownKey = null
+            made.fill(0)
+            throw e
+        }
         return made
     }
 
@@ -99,23 +114,46 @@ class LivePairingStore(
 
     fun put(device: PairedDevice) = synchronized(lock) {
         ensureLoaded()
-        devices[device.id] = PairedDevice(device.id, device.name, device.peerKey.copyOf(), device.secret.copyOf())
-        save()
+        val cappedName = capUtf8(device.name, MAX_STRING_BYTES)
+        val cappedId = capUtf8(device.id, MAX_STRING_BYTES)
+        require(cappedId.isNotEmpty()) { "device id must not be empty" }
+        val previous = devices.put(
+            cappedId,
+            PairedDevice(cappedId, cappedName, device.peerKey.copyOf(), device.secret.copyOf()),
+        )
+        try {
+            save()
+        } catch (e: Exception) {
+            if (previous != null) devices[cappedId] = previous else devices.remove(cappedId)
+            throw e
+        }
+        previous?.secret?.fill(0)
     }
 
     fun forget(id: String): Boolean = synchronized(lock) {
         ensureLoaded()
         val removed = devices.remove(id) ?: return false
+        try {
+            save()
+        } catch (e: Exception) {
+            devices[id] = removed
+            throw e
+        }
         removed.secret.fill(0)
-        save()
         return true
     }
 
     fun clear() = synchronized(lock) {
         ensureLoaded()
-        devices.values.forEach { it.secret.fill(0) }
+        val backup = LinkedHashMap(devices)
         devices.clear()
-        save()
+        try {
+            save()
+        } catch (e: Exception) {
+            devices.putAll(backup)
+            throw e
+        }
+        backup.values.forEach { it.secret.fill(0) }
     }
 
     private fun save() {
@@ -135,8 +173,6 @@ class LivePairingStore(
             } finally {
                 Files.deleteIfExists(tmp)
             }
-        } catch (_: IOException) {
-            // Keep in memory for this session if disk is momentarily unavailable.
         } finally {
             plain.fill(0)
         }
@@ -152,8 +188,8 @@ class LivePairingStore(
             out.write(key)
             out.writeInt(devices.size)
             for (d in devices.values) {
-                val idBytes = d.id.toByteArray(StandardCharsets.UTF_8)
-                val nameBytes = d.name.toByteArray(StandardCharsets.UTF_8)
+                val idBytes = capUtf8(d.id, MAX_STRING_BYTES).toByteArray(StandardCharsets.UTF_8)
+                val nameBytes = capUtf8(d.name, MAX_STRING_BYTES).toByteArray(StandardCharsets.UTF_8)
                 out.writeInt(idBytes.size)
                 out.write(idBytes)
                 out.writeInt(nameBytes.size)
@@ -167,25 +203,28 @@ class LivePairingStore(
 
     private fun decode(plain: ByteArray) {
         DataInputStream(ByteArrayInputStream(plain)).use { inp ->
-            if (inp.readInt() != MAGIC) return
-            if (inp.readByte().toInt() != VERSION) return
+            if (inp.readInt() != MAGIC) throw IOException("Bad pairing store magic")
+            if (inp.readByte().toInt() != VERSION) throw IOException("Unsupported pairing store version")
             val keyLen = inp.readInt()
-            if (keyLen !in 0..MAX_KEY_BYTES) return
-            ownKey = if (keyLen > 0) ByteArray(keyLen).also(inp::readFully) else null
+            if (keyLen !in 0..MAX_KEY_BYTES) throw IOException("Invalid pairing store key length")
+            val loadedKey = if (keyLen > 0) ByteArray(keyLen).also(inp::readFully) else null
             val count = inp.readInt()
-            if (count !in 0..MAX_DEVICES) return
-            devices.clear()
+            if (count !in 0..MAX_DEVICES) throw IOException("Invalid pairing store device count")
+            val loadedDevices = LinkedHashMap<String, PairedDevice>(count)
             repeat(count) {
                 val idLen = inp.readInt()
-                if (idLen !in 1..MAX_STRING_BYTES) return
+                if (idLen !in 1..MAX_STRING_BYTES) throw IOException("Invalid device id length")
                 val id = ByteArray(idLen).also(inp::readFully).toString(StandardCharsets.UTF_8)
                 val nameLen = inp.readInt()
-                if (nameLen !in 0..MAX_STRING_BYTES) return
+                if (nameLen !in 0..MAX_STRING_BYTES) throw IOException("Invalid device name length")
                 val name = ByteArray(nameLen).also(inp::readFully).toString(StandardCharsets.UTF_8)
                 val peerKey = ByteArray(32).also(inp::readFully)
                 val secret = ByteArray(32).also(inp::readFully)
-                devices[id] = PairedDevice(id, name, peerKey, secret)
+                loadedDevices[id] = PairedDevice(id, name, peerKey, secret)
             }
+            ownKey = loadedKey
+            devices.clear()
+            devices.putAll(loadedDevices)
         }
     }
 
@@ -193,8 +232,17 @@ class LivePairingStore(
         private const val MAGIC = 0x4B534C50 // "KSLP"
         private const val VERSION = 1
         private const val MAX_KEY_BYTES = 512
-        private const val MAX_STRING_BYTES = 512
+        const val MAX_STRING_BYTES = 512
         private const val MAX_DEVICES = 128
+
+        /** Truncates [raw] on whole Unicode code-point boundaries to fit within [maxBytes] UTF-8 bytes. */
+        fun capUtf8(raw: String, maxBytes: Int = MAX_STRING_BYTES): String {
+            var end = raw.length
+            while (end > 0 && raw.substring(0, end).toByteArray(StandardCharsets.UTF_8).size > maxBytes) {
+                end = raw.offsetByCodePoints(end, -1)
+            }
+            return if (end == raw.length) raw else raw.substring(0, end)
+        }
 
         fun hex(bytes: ByteArray): String = buildString(bytes.size * 2) {
             for (b in bytes) {
@@ -210,6 +258,8 @@ class LivePairingStore(
 sealed interface PairAttempt {
     data class Paired(val pairing: LivePairing) : PairAttempt
     data object WrongCode : PairAttempt
+    data object NotPairing : PairAttempt
+    data object TooManyTries : PairAttempt
     data object NoConnection : PairAttempt
 }
 
@@ -220,6 +270,13 @@ interface LivePairer {
     fun pairingFor(tvId: String): LivePairing?
     fun pair(tv: Renderer, pin: String, deviceName: String): PairAttempt
     fun forget(tvId: String)
+}
+
+/** Availability of the OS-backed pairing store so transient failures can be retried cleanly. */
+sealed interface PairerStatus {
+    data class Ready(val pairer: LivePairer) : PairerStatus
+    data class UnavailableNow(val reason: String? = null) : PairerStatus
+    data object Never : PairerStatus
 }
 
 /** Safe sender-side pairing using `ks-sync` J-PAKE once per TV and storing `tokenHash(token)` securely. */
@@ -237,15 +294,23 @@ class KsSyncPairer(
     override fun pair(tv: Renderer, pin: String, deviceName: String): PairAttempt {
         if (!LiveSyncNative.ensureLoaded()) return PairAttempt.NoConnection
         if (pin.length != 6 || !pin.all { it in '0'..'9' }) return PairAttempt.WrongCode
-        if (!guard.mayJoin()) return PairAttempt.WrongCode
-        val pairPort = tv.pairPort ?: tv.location.takeIf { it.isNotBlank() }?.let { fetchDescription(it)?.pairPort }
-            ?: return PairAttempt.WrongCode
+        if (!guard.mayJoin()) return PairAttempt.TooManyTries
+        val fresh = tv.location.takeIf { it.isNotBlank() }?.let { loc -> runCatching { fetchDescription(loc) }.getOrNull() }
+        val pairPort = when {
+            fresh != null -> {
+                if (tv.id.isNotBlank() && fresh.id != tv.id) return PairAttempt.NoConnection
+                fresh.pairPort ?: return PairAttempt.NotPairing
+            }
+            tv.pairPort != null -> tv.pairPort
+            else -> return if (tv.location.isBlank()) PairAttempt.NotPairing else PairAttempt.NoConnection
+        }
+        val targetHost = fresh?.host?.ifBlank { tv.host } ?: tv.host
         val ownKey = store.ownPkcs8()
         val pinBytes = pin.toByteArray(StandardCharsets.US_ASCII)
         val safeName = sanitizeDeviceName(deviceName)
         return try {
             val joined = KsSyncNative.pairJoin(
-                host = tv.host,
+                host = targetHost,
                 port = pairPort,
                 ownPkcs8 = ownKey,
                 ownName = safeName,
@@ -255,7 +320,7 @@ class KsSyncPairer(
             )
             try {
                 val secret = KsSyncNative.tokenHash(joined.token)
-                store.put(PairedDevice(id = tv.id, name = tv.name, peerKey = joined.peerKey, secret = secret))
+                store.put(PairedDevice(id = tv.id, name = LivePairingStore.capUtf8(tv.name), peerKey = joined.peerKey, secret = secret))
                 PairAttempt.Paired(PairedLivePairing(secret))
             } finally {
                 joined.wipeToken()
@@ -264,6 +329,8 @@ class KsSyncPairer(
             val code = e.message.orEmpty().substringBefore(':')
             when (code) {
                 "NotReached", "NOT_REACHED", "TimeOver" -> PairAttempt.NoConnection
+                "NotOpen" -> PairAttempt.NotPairing
+                "ClosedForAnHour", "TooManyTries" -> PairAttempt.TooManyTries
                 else -> PairAttempt.WrongCode
             }
         } catch (_: Exception) {
@@ -281,7 +348,7 @@ class KsSyncPairer(
     companion object {
         fun sanitizeDeviceName(raw: String): String {
             val cleaned = raw.filterNot(Char::isISOControl).trim().take(64)
-            return cleaned.ifEmpty { "Device" }
+            return LivePairingStore.capUtf8(cleaned, LivePairingStore.MAX_STRING_BYTES).ifEmpty { "Device" }
         }
     }
 }

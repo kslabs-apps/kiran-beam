@@ -52,7 +52,7 @@ abstract class SyncWindowsLibraryTask @Inject constructor(private val exec: Exec
             workingDir = crateDir.get().asFile
             environment("CARGO_TARGET_DIR", targetDir.get().asFile.path)
             environment("PATH", "$home\\.cargo\\bin;${System.getenv("PATH").orEmpty()}")
-            commandLine(cargo, "build", "--release", "--target", "x86_64-pc-windows-msvc")
+            commandLine(cargo, "build", "--release", "--locked", "--target", "x86_64-pc-windows-msvc")
         }
         File(targetDir.get().asFile, "x86_64-pc-windows-msvc/release/ks_sync.dll")
             .copyTo(File(dir, "ks_sync.dll"), overwrite = true)

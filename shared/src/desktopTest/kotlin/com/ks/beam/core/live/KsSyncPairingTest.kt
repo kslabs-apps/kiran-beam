@@ -151,7 +151,7 @@ class KsSyncPairingTest {
                             tvStore.put(PairedDevice(LivePairingStore.hex(res.peerKey), res.peerName, res.peerKey, res.tokenHash))
                         }
 
-                        val pairer = KsSyncPairer(senderStore)
+                        val pairer = KsSyncPairer(senderStore, fetchDescription = { null })
                         // Wrong PIN must not pair.
                         val wrongPin = if (pinString == "000000") "000001" else "000000"
                         KsSyncNative.bindListener("127.0.0.1", 0).use { badListener ->
@@ -160,13 +160,13 @@ class KsSyncPairingTest {
                             }
                             val bad = pairer.pair(tvRenderer.copy(pairPort = badListener.port), wrongPin, "Mac")
                             assertEquals(PairAttempt.WrongCode, bad)
-                            assertTrue(badFuture.get().isFailure)
+                            assertTrue(badFuture.get(10, TimeUnit.SECONDS).isFailure)
                         }
 
                         // Real PIN pairs once and stores tokenHash securely.
                         val ok = pairer.pair(tvRenderer, pinString, "Mac")
                         assertTrue(ok is PairAttempt.Paired, "expected Paired, got $ok")
-                        listenFuture.get()
+                        listenFuture.get(10, TimeUnit.SECONDS)
                         assertTrue(pairer.isPaired(tvRenderer.id))
                         val tvPeerId = tvStore.peers().single().id
                         assertEquals("Mac", tvStore.peers().single().name)
@@ -210,5 +210,67 @@ class KsSyncPairingTest {
             pool.shutdownNow()
             dir.deleteRecursively()
         }
+    }
+
+    @Test fun notPairingAndTooManyTriesAreDistinguishedFromWrongCode() {
+        assertTrue(LiveSyncNative.ensureLoaded(), "libks_sync must load in desktopTest")
+        val dir = Files.createTempDirectory("ks-beam-pair-reasons").toFile()
+        try {
+            val store = LivePairingStore(File(dir, "s.enc"), MemoryBox())
+            val dummy = object : PlaybackTarget {
+                override fun load(url: String, title: String, mimeType: String?) {}
+                override fun play() {}
+                override fun pause() {}
+                override fun stop() {}
+                override fun seek(positionMs: Long) {}
+                override val positionMs = 0L
+                override val durationMs = 0L
+                override val state = TransportState.NO_MEDIA_PRESENT
+                override var volume = 50
+                override var muted = false
+            }
+            RendererServer("Already Paired TV", "uuid:paired-tv", dummy, InetAddress.getLoopbackAddress(), livePort = 41234, pairPort = { null }).use { server ->
+                val tv = assertNotNull(DeviceDescription.fetch(server.location)).copy(pairPort = 54321)
+                val pairer = KsSyncPairer(store)
+                assertEquals(PairAttempt.NotPairing, pairer.pair(tv, "123456", "Mac"))
+                // Exhaust the 10-per-hour limit.
+                repeat(PairingGuard.JOINS_PER_HOUR - 1) {
+                    assertEquals(PairAttempt.NotPairing, pairer.pair(tv, "123456", "Mac"))
+                }
+                assertEquals(PairAttempt.TooManyTries, pairer.pair(tv, "123456", "Mac"))
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun deviceNamesAreCappedTo512Utf8BytesAndRoundTrip() {
+        val dir = Files.createTempDirectory("ks-beam-name-cap").toFile()
+        try {
+            val longHindi = "टीवी ".repeat(100) // > 512 UTF-8 bytes
+            assertTrue(longHindi.toByteArray(Charsets.UTF_8).size > LivePairingStore.MAX_STRING_BYTES)
+            val file = File(dir, "p.enc")
+            val store = LivePairingStore(file, MemoryBox())
+            store.ownPkcs8 { ByteArray(48) }
+            store.put(PairedDevice("tv-long", longHindi, ByteArray(32), ByteArray(32)))
+
+            val reopened = LivePairingStore(file, MemoryBox())
+            val savedName = reopened.peers().single().name
+            assertTrue(savedName.toByteArray(Charsets.UTF_8).size <= LivePairingStore.MAX_STRING_BYTES)
+            assertTrue(savedName.isNotEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun windowsStoreLivesUnderAppDataOutsideInstallDir() {
+        val prod = com.ks.beam.desktop.DesktopSecretBox.storeDirectory(
+            os = "Windows 11", dev = false, userHome = "C:\\Users\\test", appData = "C:\\Users\\test\\AppData\\Roaming",
+        )
+        val dev = com.ks.beam.desktop.DesktopSecretBox.storeDirectory(
+            os = "Windows 11", dev = true, userHome = "C:\\Users\\test", appData = "C:\\Users\\test\\AppData\\Roaming",
+        )
+        assertEquals("C:\\Users\\test\\AppData\\Roaming" + File.separator + "com.ks.beam", prod?.path)
+        assertEquals("C:\\Users\\test\\AppData\\Roaming" + File.separator + "com.ks.beam.dev", dev?.path)
     }
 }
