@@ -30,6 +30,7 @@ Part of KS-Suite; the suite-wide rules in the workspace `CLAUDE.md` apply. Casts
 | `mobile/android/` | The phone app (`com.ks.beam`), the sender: its activity (file picker, multicast lock), `CastService` (foreground service, media notification, wake and Wi-Fi locks while casting) and launcher entry |
 | `tv/google-tv/` | The Google TV app (`com.ks.beam`, a separate APK), the receiver: `ReceiverService` (foreground service from app open: player, receiver, Media3 session), Media3 playback, the ready screen, the Leanback entry and banner |
 | `desktop/mac/`, `desktop/windows/` | Desktop entry points (`DesktopOptions`: menus, title bar, Open With, single instance on Windows), keep-awake while casting (JNA: IOKit, kernel32), Now Playing and the media keys on macOS (`NowPlaying.kt`, JNA to the Objective-C runtime) and native packaging (.dmg, .msi) |
+| `desktop/mac/src/main/native` | "Show on the TV" (KS-Suite spec 49): `libkslive.dylib`, ScreenCaptureKit and VideoToolbox behind `MacScreenSource.kt`. The private `CGVirtualDisplay` only in `KsVirtualScreen.m`. Tests feed made-up pictures; the real capture is tried by hand with `desktop/mac/aiDevTest/live-try.sh`, never in a test |
 
 ## Constraints
 - Local network only, except the daily update check to GitHub (`specs/constraints.md`); the file server answers only the file being cast, at a random-token address (`specs/constraints.md`).

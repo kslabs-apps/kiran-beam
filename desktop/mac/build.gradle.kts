@@ -1,4 +1,6 @@
+import org.gradle.process.ExecOperations
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import javax.inject.Inject
 
 // macOS entry point and packaging (.dmg). Builds a dmg only on a Mac.
 plugins {
@@ -15,6 +17,58 @@ dependencies {
     implementation(libs.jna)
     implementation(libs.compose.resources) // the menu bar's text, from the shared language files
     testImplementation(kotlin("test"))
+}
+
+// ---- "Show on the TV": the app's own native library (src/main/native), built with Apple's clang ------
+// Apple silicon only, like the app. Elsewhere (CI on Linux) nothing is built and the feature is off.
+abstract class LiveLibraryTask @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: ConfigurableFileCollection
+    @get:Input abstract val appleSilicon: Property<Boolean>
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction fun build() {
+        val dir = File(outputDir.get().asFile, "macos-arm64").apply { mkdirs() }
+        if (!appleSilicon.get()) return
+        val frameworks = listOf("Foundation", "CoreGraphics", "CoreMedia", "CoreVideo", "ImageIO", "ScreenCaptureKit", "VideoToolbox")
+        val out = File(dir, "libkslive.dylib").path
+        // The linker signs it (Apple silicon runs only signed code); packaging signs it again with the app.
+        exec.exec {
+            commandLine(
+                listOf("xcrun", "clang", "-dynamiclib", "-fobjc-arc", "-O2", "-Wall", "-Werror", "-fvisibility=hidden",
+                    "-arch", "arm64", "-mmacosx-version-min=14.0", "-install_name", "@rpath/libkslive.dylib", "-Wl,-dead_strip,-dead_strip_dylibs,-x") +
+                    sources.files.filter { it.extension == "m" }.map { it.path }.sorted() +
+                    frameworks.flatMap { listOf("-framework", it) } + listOf("-o", out),
+            )
+        }
+    }
+}
+val onAppleSilicon = System.getProperty("os.name").startsWith("Mac") && System.getProperty("os.arch") == "aarch64"
+val liveLibrary by tasks.registering(LiveLibraryTask::class) {
+    description = "Builds libkslive.dylib, the screen capture of \"Show on the TV\"."
+    sources.from(fileTree("src/main/native"))
+    appleSilicon.set(onAppleSilicon)
+    outputDir.set(layout.buildDirectory.dir("live/app"))
+}
+// The same library plus made-up pictures and a decoder; never in the app.
+val liveTestLibrary by tasks.registering(LiveLibraryTask::class) {
+    description = "Builds libkslive.dylib with the functions the tests need."
+    sources.from(fileTree("src/main/native"), fileTree("src/test/native"))
+    appleSilicon.set(onAppleSilicon)
+    outputDir.set(layout.buildDirectory.dir("live/test"))
+}
+tasks.test {
+    dependsOn(liveTestLibrary)
+    systemProperty("compose.application.resources.dir", layout.buildDirectory.dir("live/test/macos-arm64").get().asFile.path)
+}
+// For aiDevTest/live-try.sh, which starts Java itself.
+tasks.register("liveTryClasspath") {
+    description = "Builds what the DEV command live-try.sh runs."
+    dependsOn(liveTestLibrary, tasks.testClasses)
+    val classpath: FileCollection = sourceSets.test.get().runtimeClasspath
+    val file = layout.buildDirectory.file("live/try.classpath")
+    inputs.files(classpath)
+    outputs.file(file)
+    doLast { file.get().asFile.writeText(classpath.asPath) }
 }
 
 // jpackage needs MAJOR >= 1; untagged development builds package as 1.0.0.
@@ -39,6 +93,7 @@ compose.desktop {
             packageVersion = installerVersion // not "packageVersion = packageVersion": that names this block's own, unset property
             description = "Kiran Beam: cast to TVs and projectors"
             vendor = "KS Labs"
+            appResourcesRootDir.set(liveLibrary.flatMap { it.outputDir })
             modules("java.prefs", "java.desktop", "java.xml", "jdk.unsupported")
             macOS {
                 // KS Beam's own icon for the .app, the .dmg and the Dock (never the Kotlin logo).
@@ -52,6 +107,8 @@ compose.desktop {
                     extraKeysRawXml = """
                         <key>NSLocalNetworkUsageDescription</key>
                         <string>Kiran Beam finds TVs and projectors on your network and sends them the file you choose.</string>
+                        <key>NSScreenCaptureUsageDescription</key>
+                        <string>Kiran Beam shows the window or screen you choose on your TV. It reads the screen only while you show it.</string>
                         <key>CFBundleDocumentTypes</key>
                         <array>
                         <dict>
