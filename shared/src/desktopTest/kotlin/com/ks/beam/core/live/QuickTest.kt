@@ -171,14 +171,24 @@ class QuickTest {
 
     @Test fun aSecondDeviceIsRefusedWhileOneShows() {
         val screen = Screen()
-        Pair(screen).use { first ->
-            first.awaitReady()
-            Pair(screen, tv = first.tv, name = "Other").use { second ->
-                waitFor("busy") { second.ends.toList() == listOf(LiveResult.Busy) }
-                second.sender.close()
-                first.sender.frame(pattern.frame(0, true), 0, true)
+        val firstPairing = PairedLivePairing(ByteArray(32) { 1 })
+        val secondPairing = PairedLivePairing(ByteArray(32) { 2 })
+        QuickReceiver.forPairings({ listOf(firstPairing, secondPairing) }, screen, limits = limits).use { tv ->
+            val firstReady = CountDownLatch(1)
+            val secondEnds = CopyOnWriteArrayList<LiveResult>()
+            val first = QuickSender(InetSocketAddress(loopback, tv.port), firstPairing, "First", onReady = firstReady::countDown, limits = limits)
+            val second = QuickSender(InetSocketAddress(loopback, tv.port), secondPairing, "Other", onEnd = { secondEnds += it }, limits = limits)
+            try {
+                first.format(pattern.format); first.start()
+                assertTrue(firstReady.await(3, TimeUnit.SECONDS))
+                second.format(pattern.format); second.start()
+                waitFor("busy") { secondEnds.toList() == listOf(LiveResult.Busy) }
+                second.close()
+                first.frame(pattern.frame(0, true), 0, true)
                 waitFor("the first goes on") { screen.frames.size == 1 }
-                assertEquals(listOf("started Mac"), screen.events.toList())
+                assertEquals(listOf("started First"), screen.events.toList())
+            } finally {
+                second.close(); first.close()
             }
         }
     }
@@ -327,42 +337,158 @@ class QuickTest {
         assertFalse(seal.seal(1).contentEquals(seal.seal(1)), "the same message is never sealed the same way twice")
     }
 
+    private fun rawStart(port: Int, pairing: LivePairing, sessionId: ByteArray, name: String): Triple<Socket, LiveSeal, LiveSeal> {
+        val s = Socket(loopback, port)
+        s.soTimeout = 2000
+        val n1 = ByteArray(LiveWire.NONCE_BYTES).also(LiveWire.random::nextBytes)
+        s.getOutputStream().write(LiveWire.hello(n1))
+        val n2 = LiveWire.readHello(s.getInputStream(), System.nanoTime() + 2_000_000_000L)
+        val keys = pairing.keys(n1, n2)
+        val seal = LiveSeal(keys.toTv)
+        val open = LiveSeal(keys.toSender)
+        s.getOutputStream().write(seal.seal(LiveWire.START, sessionId, name.toByteArray()))
+        return Triple(s, seal, open)
+    }
+
+    @Test fun samePairingReplacesLostSession() {
+        val screen = Screen()
+        val secret = ByteArray(32) { 11 }
+        val pairing = PairedLivePairing(secret)
+        val samePairingFreshInstance = PairedLivePairing(secret.copyOf())
+        QuickReceiver.forPairings({ listOf(pairing) }, screen, limits = limits).use { tv ->
+            val (oldSocket, _, oldOpen) = rawStart(tv.port, pairing, ByteArray(LiveWire.SESSION_BYTES) { 1 }, "Old")
+            assertEquals(LiveWire.READY, LiveWire.read(oldSocket.getInputStream(), oldOpen, LiveWire.MAX_SMALL)[0].toInt())
+            waitFor("first started") { "started Old" in screen.events }
+            oldSocket.close()
+            waitFor("connection marked lost") { "lost" in screen.events }
+
+            val ready = CountDownLatch(1)
+            val ends = CopyOnWriteArrayList<LiveResult>()
+            val next = QuickSender(
+                InetSocketAddress(loopback, tv.port), samePairingFreshInstance, "New",
+                onReady = ready::countDown, onEnd = { ends += it }, limits = limits,
+            ).also { it.format(pattern.format); it.start() }
+            try {
+                assertTrue(ready.await(3, TimeUnit.SECONDS), "expected READY replacing lost session; ends=$ends")
+                next.frame(pattern.frame(0, true), 0, true)
+                waitFor("frame from replacement") { screen.frames.size == 1 }
+                assertEquals(listOf("started Old", "lost", "ended Stopped", "started New"), screen.events.toList())
+            } finally {
+                next.close()
+            }
+        }
+    }
+
+    @Test fun samePairingReplacesLiveSessionAndIgnoresLateOldMessages() {
+        val screen = Screen()
+        val secret = ByteArray(32) { 22 }
+        val pairing = PairedLivePairing(secret)
+        val samePairingFreshInstance = PairedLivePairing(secret.copyOf())
+        QuickReceiver.forPairings({ listOf(pairing) }, screen, limits = limits).use { tv ->
+            val oldId = ByteArray(LiveWire.SESSION_BYTES) { 5 }
+            val (oldSocket, oldSeal, oldOpen) = rawStart(tv.port, pairing, oldId, "Old")
+            try {
+                assertEquals(LiveWire.READY, LiveWire.read(oldSocket.getInputStream(), oldOpen, LiveWire.MAX_SMALL)[0].toInt())
+                waitFor("old started") { "started Old" in screen.events }
+
+                val (newSocket, newSeal, newOpen) = rawStart(tv.port, samePairingFreshInstance, ByteArray(LiveWire.SESSION_BYTES) { 6 }, "New")
+                try {
+                    assertEquals(LiveWire.READY, LiveWire.read(newSocket.getInputStream(), newOpen, LiveWire.MAX_SMALL)[0].toInt())
+                    waitFor("replaced") { screen.events.toList() == listOf("started Old", "ended Stopped", "started New") }
+
+                    // Late END on the replaced socket must not stop the new session.
+                    runCatching { oldSocket.getOutputStream().write(oldSeal.seal(LiveWire.END)) }
+                    Thread.sleep(150)
+
+                    // New session still receives format + frames cleanly.
+                    newSocket.getOutputStream().write(newSeal.seal(LiveWire.FORMAT, LiveWire.format(pattern.format)))
+                    newSocket.getOutputStream().write(newSeal.seal(LiveWire.FRAME, LiveWire.frameHead(LiveFrame(byteArrayOf(), 1234L, true, 0L)), pattern.frame(0, true)))
+                    waitFor("new frame arrives") { screen.frames.size == 1 }
+                    assertEquals(1234L, screen.frames[0].ptsUs)
+                    assertEquals(listOf("started Old", "ended Stopped", "started New"), screen.events.toList())
+                } finally {
+                    newSocket.close()
+                }
+            } finally {
+                oldSocket.close()
+            }
+        }
+    }
+
+    @Test fun replacedSessionReconnectIsRefusedWithStop() {
+        val screen = Screen()
+        val secret = ByteArray(32) { 33 }
+        val pairing = PairedLivePairing(secret)
+        QuickReceiver.forPairings({ listOf(pairing) }, screen, limits = limits).use { tv ->
+            val oldId = ByteArray(LiveWire.SESSION_BYTES) { 8 }
+            val (oldSocket, _, oldOpen) = rawStart(tv.port, pairing, oldId, "Old")
+            try {
+                assertEquals(LiveWire.READY, LiveWire.read(oldSocket.getInputStream(), oldOpen, LiveWire.MAX_SMALL)[0].toInt())
+                waitFor("old started") { "started Old" in screen.events }
+
+                val (newSocket, newSeal, newOpen) = rawStart(tv.port, pairing, ByteArray(LiveWire.SESSION_BYTES) { 9 }, "New")
+                try {
+                    assertEquals(LiveWire.READY, LiveWire.read(newSocket.getInputStream(), newOpen, LiveWire.MAX_SMALL)[0].toInt())
+                    waitFor("replaced") { screen.events.toList() == listOf("started Old", "ended Stopped", "started New") }
+
+                    // Reconnecting with the replaced old session ID must get STOP and leave New intact.
+                    val (retrySocket, _, retryOpen) = rawStart(tv.port, pairing, oldId, "Old")
+                    try {
+                        assertEquals(LiveWire.STOP, LiveWire.read(retrySocket.getInputStream(), retryOpen, LiveWire.MAX_SMALL)[0].toInt())
+                    } finally {
+                        retrySocket.close()
+                    }
+                    newSocket.getOutputStream().write(newSeal.seal(LiveWire.FORMAT, LiveWire.format(pattern.format)))
+                    newSocket.getOutputStream().write(newSeal.seal(LiveWire.FRAME, LiveWire.frameHead(LiveFrame(byteArrayOf(), 42L, true, 0L)), pattern.frame(0, true)))
+                    waitFor("new frame after refused reconnect") { screen.frames.size == 1 }
+                    assertEquals(listOf("started Old", "ended Stopped", "started New"), screen.events.toList())
+                } finally {
+                    newSocket.close()
+                }
+            } finally {
+                oldSocket.close()
+            }
+        }
+    }
+
     @Test fun aStoppedSessionIsRefusedOutsideTheLock() {
         val screen = Screen()
-        Pair(screen).use { first ->
-            first.awaitReady()
-            // Capture the second sender getting BUSY while the first keeps running and receiving keyframes.
-            val second = Pair(screen, tv = first.tv, name = "Other")
+        val firstPairing = PairedLivePairing(ByteArray(32) { 41 })
+        val otherPairing = PairedLivePairing(ByteArray(32) { 42 })
+        QuickReceiver.forPairings({ listOf(firstPairing, otherPairing) }, screen, limits = limits).use { tv ->
+            val ready = CountDownLatch(1)
+            val asked = CountDownLatch(1)
+            val keysAsked = java.util.concurrent.atomic.AtomicInteger()
+            val first = QuickSender(
+                InetSocketAddress(loopback, tv.port), firstPairing, "First",
+                onReady = ready::countDown, limits = limits,
+            ).also { it.needKeyframe = { keysAsked.incrementAndGet(); asked.countDown() }; it.format(pattern.format); it.start() }
             try {
-                waitFor("busy") { second.ends.toList() == listOf(LiveResult.Busy) }
-                val before = first.keysAsked
-                first.tv.requestKeyframe()
-                waitFor("first still gets keyframe requests") { first.keysAsked > before }
+                assertTrue(ready.await(3, TimeUnit.SECONDS))
+                val secondEnds = CopyOnWriteArrayList<LiveResult>()
+                val second = QuickSender(
+                    InetSocketAddress(loopback, tv.port), otherPairing, "Other",
+                    onEnd = { secondEnds += it }, limits = limits,
+                ).also { it.format(pattern.format); it.start() }
+                try {
+                    waitFor("busy") { secondEnds.toList() == listOf(LiveResult.Busy) }
+                    val before = keysAsked.get()
+                    tv.requestKeyframe()
+                    waitFor("first still gets keyframe requests") { keysAsked.get() > before }
+                } finally {
+                    second.close()
+                }
+                val (busySocket, _, busyOpen) = rawStart(tv.port, otherPairing, ByteArray(LiveWire.SESSION_BYTES) { 9 }, "Raw")
+                busySocket.use {
+                    assertEquals(LiveWire.BUSY, LiveWire.read(it.getInputStream(), busyOpen, LiveWire.MAX_SMALL)[0].toInt())
+                }
+                tv.stop()
+                val (afterSocket, _, afterOpen) = rawStart(tv.port, otherPairing, ByteArray(LiveWire.SESSION_BYTES) { 7 }, "Other")
+                afterSocket.use {
+                    assertEquals(LiveWire.READY, LiveWire.read(it.getInputStream(), afterOpen, LiveWire.MAX_SMALL)[0].toInt())
+                }
             } finally {
-                second.sender.close()
-            }
-            // Also verify a raw STOP refusal using the same session id after tv.stop() doesn't leave the receiver stuck.
-            val pairing = DevOnlyCodePairing("123456")
-            Socket(loopback, first.tv.port).use { s ->
-                s.soTimeout = 2000
-                val n1 = ByteArray(LiveWire.NONCE_BYTES).also(LiveWire.random::nextBytes)
-                s.getOutputStream().write(LiveWire.hello(n1))
-                val n2 = LiveWire.readHello(s.getInputStream(), System.nanoTime() + 2_000_000_000L)
-                val keys = pairing.keys(n1, n2)
-                s.getOutputStream().write(LiveSeal(keys.toTv).seal(LiveWire.START, ByteArray(LiveWire.SESSION_BYTES) { 9 }, "Raw".toByteArray()))
-                val reply = LiveWire.read(s.getInputStream(), LiveSeal(keys.toSender), LiveWire.MAX_SMALL)
-                assertEquals(LiveWire.BUSY, reply[0].toInt())
-            }
-            first.tv.stop()
-            Socket(loopback, first.tv.port).use { s ->
-                s.soTimeout = 2000
-                val n1 = ByteArray(LiveWire.NONCE_BYTES).also(LiveWire.random::nextBytes)
-                s.getOutputStream().write(LiveWire.hello(n1))
-                val n2 = LiveWire.readHello(s.getInputStream(), System.nanoTime() + 2_000_000_000L)
-                val keys = pairing.keys(n1, n2)
-                s.getOutputStream().write(LiveSeal(keys.toTv).seal(LiveWire.START, ByteArray(LiveWire.SESSION_BYTES) { 7 }, "Other".toByteArray()))
-                val reply = LiveWire.read(s.getInputStream(), LiveSeal(keys.toSender), LiveWire.MAX_SMALL)
-                assertEquals(LiveWire.READY, reply[0].toInt())
+                first.close()
             }
         }
     }

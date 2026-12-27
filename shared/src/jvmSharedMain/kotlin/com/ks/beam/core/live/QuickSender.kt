@@ -23,6 +23,8 @@ enum class LiveResult {
     NotPairing,
     /** The sender reached the limit of 10 pairing tries per hour. */
     TooManyTries,
+    /** The user cancelled Android's "Choose app to share" dialog. */
+    NothingShared,
     /** The TV shows another device's screen. */
     Busy,
     NoConnection, NetworkLost;

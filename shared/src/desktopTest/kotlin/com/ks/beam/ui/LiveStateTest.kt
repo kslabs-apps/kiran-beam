@@ -267,15 +267,39 @@ class LiveStateTest {
         }
     }
 
-    @Test fun aBusyTvIsSaid() = Tv().use { tv ->
-        withLive(FakeScreens()) { first ->
-            first.showQuick(tv)
-            withLive(FakeScreens()) { second ->
-                second.openFor(tv.renderer())
-                on { second.choose(LiveChoice.Whole); second.typeCode("123456"); second.start() }
+    @Test fun aBusyTvIsSaid() {
+        val dlna = FakeRenderer()
+        val firstPairing = com.ks.beam.core.live.PairedLivePairing(ByteArray(32) { 1 })
+        val secondPairing = com.ks.beam.core.live.PairedLivePairing(ByteArray(32) { 2 })
+        val receiver = QuickReceiver.forPairings({ listOf(firstPairing, secondPairing) }, object : LiveShow {
+            override fun started(name: String) {}
+            override fun format(f: LiveFormat) {}
+            override fun frame(annexB: ByteArray, ptsUs: Long, key: Boolean, receivedNs: Long) {}
+            override fun lost() {}
+            override fun back() {}
+            override fun ended(reason: ShowEnd) {}
+        })
+        try {
+            val renderer = assertNotNull(DeviceDescription.fetch(dlna.location)).copy(livePort = receiver.port)
+            val firstScope = CoroutineScope(SupervisorJob() + main)
+            val secondScope = CoroutineScope(SupervisorJob() + main)
+            val first = LiveState(FakeScreens(), firstScope, quickAllowed = true, pairing = { firstPairing })
+            val second = LiveState(FakeScreens(), secondScope, quickAllowed = true, pairing = { secondPairing })
+            try {
+                first.openFor(renderer)
+                on { first.typeCode("123456"); first.choose(LiveChoice.Window); first.window = first.windows!!.first(); first.start() }
+                waitFor("first shown") { first.phase == LivePhase.Showing }
+                second.openFor(renderer)
+                on { second.choose(LiveChoice.Whole); second.typeCode("654321"); second.start() }
                 waitFor("busy") { second.result == LiveResult.Busy }
                 assertEquals(LivePhase.Showing, on { first.phase })
+            } finally {
+                on { second.giveWay(); first.giveWay() }
+                second.awaitStopped(); first.awaitStopped()
+                secondScope.cancel(); firstScope.cancel()
             }
+        } finally {
+            receiver.close(); dlna.close()
         }
     }
 
@@ -400,7 +424,7 @@ class LiveStateTest {
             on { state.typeCode("123456") }
             on { state.start() }
             waitFor("the user was asked") { "prepare" in screens.calls }
-            Thread.sleep(300)
+            waitFor("nothing shared notice") { state.result == LiveResult.NothingShared }
             assertEquals(LivePhase.Choosing, on { state.phase })
             assertFalse("start" in screens.calls)
             assertEquals(emptyList(), tv.events.toList(), "the TV was asked")

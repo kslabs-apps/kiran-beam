@@ -42,7 +42,7 @@ class QuickReceiver private constructor(
         onWrongCode: () -> Unit = {},
         limits: LiveLimits = LiveLimits(),
     ) : this(pairings = { listOf(pairing()) }, show = show, onWrongCode = onWrongCode, limits = limits, dummy = Unit)
-    private class Session(val id: ByteArray) {
+    private class Session(val id: ByteArray, val pairing: LivePairing) {
         /** Null while the connection is lost. */
         var line: Line? = null
         var lostAt = 0L
@@ -61,8 +61,8 @@ class QuickReceiver private constructor(
     private val connections = AtomicInteger()
     private val lock = Any()
     private var current: Session? = null
-    /** A session the viewer stopped: its sender may still try to come back. */
-    private var stoppedHere: ByteArray? = null
+    /** Sessions stopped here or replaced by a newer session from the same pairing (bounded). */
+    private val retiredIds = ArrayDeque<ByteArray>()
     @Volatile private var closed = false
 
     val port: Int get() = server.localPort
@@ -87,12 +87,18 @@ class QuickReceiver private constructor(
     /** The picture cannot go on without a keyframe. */
     fun requestKeyframe() { synchronized(lock) { current?.line }?.let { say(it, LiveWire.KEYFRAME) } }
 
+    private fun retire(id: ByteArray) {
+        if (retiredIds.any { it.contentEquals(id) }) return
+        if (retiredIds.size >= MAX_RETIRED) retiredIds.removeFirst()
+        retiredIds.addLast(id)
+    }
+
     /** The viewer ends it: tells the sender. */
     fun stop() {
         synchronized(lock) {
             val session = current ?: return
             current = null
-            stoppedHere = session.id
+            retire(session.id)
             session.line?.let { line -> say(line, LiveWire.STOP) { line.socket.closeQuietly() } }
             show.ended(ShowEnd.StoppedHere)
         }
@@ -140,16 +146,16 @@ class QuickReceiver private constructor(
         socket.getOutputStream().write(LiveWire.hello(nonce))
         val (length, sealed) = LiveWire.readSealed(input, LiveWire.MAX_SMALL, deadline)
         val candidates = pairings()
-        var matched: Pair<LiveKeys, ByteArray>? = null
+        var matched: Triple<LiveKeys, ByteArray, LivePairing>? = null
         for (candidate in candidates) {
             val keys = candidate.keys(senderNonce, nonce)
             val opened = runCatching { LiveSeal(keys.toTv).open(length, sealed) }.getOrNull()
             if (opened != null) {
-                matched = keys to opened
+                matched = Triple(keys, opened, candidate)
                 break
             }
         }
-        val (keys, start) = matched ?: run {
+        val (keys, start, matchedPairing) = matched ?: run {
             onWrongCode()
             throw LiveBrokenException("no matching pairing")
         }
@@ -162,21 +168,41 @@ class QuickReceiver private constructor(
         var refusal: Int? = null
         val session = synchronized(lock) {
             val running = current
-            refusal = when {
-                closed || stoppedHere?.contentEquals(id) == true -> LiveWire.STOP
-                running != null && !running.id.contentEquals(id) -> LiveWire.BUSY
-                else -> null
-            }
-            if (refusal != null) {
-                null
-            } else {
-                val s = running ?: Session(id).also { current = it }
-                // The same sender again: its old connection may not have noticed yet that it is dead.
-                s.line?.socket.closeQuietly()
-                s.line = line
-                say(line, LiveWire.READY)
-                if (running == null) show.started(name) else show.back()
-                s
+            when {
+                closed || retiredIds.any { it.contentEquals(id) } -> {
+                    refusal = LiveWire.STOP
+                    null
+                }
+                running != null && running.id.contentEquals(id) -> {
+                    // The same session coming back: its old connection may not have noticed yet that it is dead.
+                    running.line?.socket.closeQuietly()
+                    running.line = line
+                    say(line, LiveWire.READY)
+                    show.back()
+                    running
+                }
+                running != null && running.pairing.sameKeyAs(matchedPairing) -> {
+                    // Same pairing starting a new session: retire the old ID so its late reconnects get STOP.
+                    retire(running.id)
+                    running.line?.socket.closeQuietly()
+                    val next = Session(id, matchedPairing).also { it.line = line }
+                    current = next
+                    show.ended(ShowEnd.Stopped)
+                    say(line, LiveWire.READY)
+                    show.started(name)
+                    next
+                }
+                running != null -> {
+                    refusal = LiveWire.BUSY
+                    null
+                }
+                else -> {
+                    val next = Session(id, matchedPairing).also { it.line = line }
+                    current = next
+                    say(line, LiveWire.READY)
+                    show.started(name)
+                    next
+                }
             }
         }
         val refuse = refusal
@@ -236,6 +262,7 @@ class QuickReceiver private constructor(
 
     companion object {
         private const val MAX_CONNECTIONS = 4
+        private const val MAX_RETIRED = 16
 
         /** Receiver that authenticates incoming senders against any currently paired device secret. */
         fun forPairings(

@@ -2,6 +2,7 @@ package com.ks.beam.core.live
 
 import java.io.IOException
 import java.security.GeneralSecurityException
+import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.Mac
@@ -14,6 +15,9 @@ class LiveKeys(val toTv: ByteArray, val toSender: ByteArray)
 /** Turns what the two devices share, and the random bytes both sent, into the keys of one connection. */
 interface LivePairing {
     fun keys(senderNonce: ByteArray, tvNonce: ByteArray): LiveKeys
+
+    /** Compares pairing secret bytes in constant time so a paired device can replace its own stale session. */
+    fun sameKeyAs(other: LivePairing): Boolean = false
 }
 
 /**
@@ -34,6 +38,9 @@ class PairedLivePairing(secret: ByteArray) : LivePairing {
             toSender = hmac(seed, "ks-beam live 1 tv to sender".toByteArray()).copyOf(KEY_BYTES),
         )
     }
+
+    override fun sameKeyAs(other: LivePairing): Boolean =
+        other is PairedLivePairing && MessageDigest.isEqual(secret, other.secret)
 
     private companion object {
         const val KEY_BYTES = 16
@@ -57,6 +64,10 @@ class DevOnlyCodePairing internal constructor(private val code: String) : LivePa
             toSender = hmac(seed, "ks-beam live 1 tv to sender".toByteArray()).copyOf(KEY_BYTES),
         )
     }
+
+    override fun sameKeyAs(other: LivePairing): Boolean =
+        other is DevOnlyCodePairing &&
+            MessageDigest.isEqual(code.toByteArray(Charsets.UTF_8), other.code.toByteArray(Charsets.UTF_8))
 
     companion object {
         /** False in every release build. */

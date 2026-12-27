@@ -101,6 +101,7 @@
   "live.endNotAccepted": "The TV did not accept this device. Press Start to try again.",
   "live.endNotPairing": "This TV isn't showing a pairing code right now. On the TV, choose \"Pair a device\", then type the code.",
   "live.endTooManyTries": "Too many pairing tries this hour (10 max). Wait a while, then press \"Pair a device\" on the TV and try again.",
+  "live.endNothingShared": "Nothing was shared. Choose another app, or the entire screen.",
   "live.endBusy": "The TV is showing another device's screen. Stop it there first.",
   "live.endNoConnection": "The TV didn't answer. Check that it is on and on the same Wi-Fi.",
   "live.endLost": "The connection to the TV was lost. Check the Wi-Fi, then press Start.",

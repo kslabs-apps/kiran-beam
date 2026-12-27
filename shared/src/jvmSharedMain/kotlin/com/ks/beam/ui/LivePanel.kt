@@ -92,6 +92,7 @@ import com.ks.beam.resources.live_end_failed
 import com.ks.beam.resources.live_end_forgotten
 import com.ks.beam.resources.live_end_lost
 import com.ks.beam.resources.live_end_no_connection
+import com.ks.beam.resources.live_end_nothing_shared
 import com.ks.beam.resources.live_end_not_accepted
 import com.ks.beam.resources.live_end_not_pairing
 import com.ks.beam.resources.live_end_on_tv
@@ -184,6 +185,7 @@ internal fun liveSentence(result: LiveResult): StringResource = when (result) {
     LiveResult.PairingForgotten -> Res.string.live_end_forgotten
     LiveResult.NotPairing -> Res.string.live_end_not_pairing
     LiveResult.TooManyTries -> Res.string.live_end_too_many_tries
+    LiveResult.NothingShared -> Res.string.live_end_nothing_shared
     LiveResult.Busy -> Res.string.live_end_busy
     LiveResult.NoConnection -> Res.string.live_end_no_connection
     LiveResult.NetworkLost -> Res.string.live_end_lost

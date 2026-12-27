@@ -271,7 +271,10 @@ class LiveState(
                 !ok -> phase = LivePhase.Permission
                 !complete -> loadWindows()
                 else -> {
-                    val prepared = runCatching { screens.prepare() }.getOrNull() ?: return@launch
+                    val prepared = runCatching { screens.prepare() }.getOrNull() ?: run {
+                        if (mine == turn && phone) result = LiveResult.NothingShared
+                        return@launch
+                    }
                     if (mine != turn || !begin(prepared)) prepared.close()
                 }
             }
