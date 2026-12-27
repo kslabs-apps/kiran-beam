@@ -1,0 +1,66 @@
+---
+type: Specification
+title: Live screen
+description: How Kiran Beam sends a computer's or phone's screen to a TV or projector, by a quick way to our own TV app and a slow way to any DLNA player.
+tags: [live, screen, google-tv, dlna, h264]
+---
+
+# Live screen
+
+Code: `shared/src/jvmSharedMain/kotlin/com/ks/beam/core/live/`; the TV's side `tv/google-tv/.../LiveView.kt`. Only the JDK and Android are used. **Trial, DEV builds only:** the pairing of a release is still missing (section 2).
+
+A capture (`ScreenSource`, `LiveScreen.kt`) gives H.264 frames without B-frames, and a keyframe when asked. `LiveCast` puts one capture and one way together; nothing is captured before the TV has accepted.
+
+## 1. Which way (`LiveWay.of`)
+
+| Way | When | Delay |
+|---|---|---|
+| Quick | The device description has `<ks:X_KSLIVE xmlns:ks="urn:kslabs-apps:beam-live" version="1">PORT</ks:X_KSLIVE>` with a version we know, and this build can pair | short, to work with |
+| Slow | Every other renderer | seconds, decided by its player: for watching |
+| Not possible | `GetProtocolInfo` names formats, and none is video | |
+
+A device that names few video formats is still tried: the owner's projector plays far more than it names.
+
+## 2. The quick way (`QuickSender`, `QuickReceiver`)
+
+One TCP connection from the sender to the TV, `TCP_NODELAY`, small system buffers.
+
+1. Both send `KSLV`, version 1 and 32 random bytes.
+2. Each direction gets its own AES-128 key, made from the pairing and both random values, so for this connection only.
+3. Every message is `length (4) | AES-128-GCM (type (1) | content) | tag (16)`. The length is authenticated. The nonce is the message's number and is not sent: a changed, repeated, missing or moved message does not open, and the session ends.
+4. The sender starts (session number, name); the TV answers ready, busy or stop, or hangs up when the keys do not fit.
+
+Then format (size, SPS, PPS) and frames go to the TV; seen, keyframe wanted and stop come back; each side says "alive" every second.
+
+- **Pairing:** so far `DevOnlyCodePairing`, a 6-digit code on the TV's ready screen. It is weak: who records the connection can try all codes. It exists only with `-PksVariant=dev`; release tasks refuse that switch, and the TV app also needs a debuggable build. A release neither listens nor announces. **ks-sync's pairing (J-PAKE) replaces it before any release.** After five wrong codes the TV shows a new one.
+- **Limits, checked before memory is taken:** 4 MB a message to the TV, 1 KB before it has accepted and for all answers; 3 seconds for the greeting; 4 connections; one sender at a time.
+- **A slow connection** never collects old frames. When the TV has not said within 120 ms that a frame arrived, frames wait (at most 6, at most 120 ms), then all are dropped and a keyframe is asked for once the way is free.
+- **Lost:** 3 seconds of silence or a broken connection. The sender tries again for 10 seconds with new keys; the TV keeps the last picture meanwhile. Then both end.
+
+## 3. The slow way (`LiveTs`, `TsMuxer`)
+
+The same frames as an MPEG transport stream (PAT, PMT, PCR, PTS; no sound yet), served by `MediaServer` at a token address and started with the usual `SetAVTransportURI` and `Play` ([Casting](casting.md)).
+
+- Answered with `200`, without length or ranges. DLNA: `DLNA.ORG_OP=00`, flags `8D10…` (the sender sets the pace, start and end move on, streaming, DLNA 1.5); DIDL class `videoBroadcast`, no size.
+- A player starts at a keyframe. While the screen is still, the last keyframe is repeated every half second and the clock goes on, because players count seconds of video before they start.
+- Each player has its own small buffer (2 seconds, 120 frames, 8 MB); one that falls behind skips to a keyframe. At most 4 connections. No player for 15 seconds ends the cast.
+
+## 4. On the TV
+
+- MediaCodec (asynchronous) draws on a `SurfaceView`; every picture is shown as soon as it is decoded, at most 3 frames wait for the decoder. `KEY_LOW_LATENCY` only where the decoder has it. `setPreferMinimalPostProcessing` asks for game mode.
+- Back, the remote's Stop or leaving the app ends it at both ends. A live screen and a cast never play together: the newer one ends the other.
+- DEV logs hold numbers only: `live shown <ms>` for each frame (received to shown) and a line with the median every 300 frames.
+
+## Tests
+
+`QuickTest`, `LiveTsTest` (every packet) and, by hand, `EmulatorLiveTest`, with a made-up H.264 picture (`TestPattern`). Google TV emulator, Android 14 on a Mac, 1280 x 720, 2026-12-27, received to shown:
+
+| Frames a second | Median | 95 % | Dropped |
+|---|---|---|---|
+| 15 | 12 ms | 20 ms | 0 |
+| 30 | 16 ms | 43 ms | 0 |
+| 60 | 111 ms | 189 ms | 190 of 720: the emulator's decoder cannot keep up |
+
+The slow way to the TV app's own player reported `PLAYING` after 1.1 seconds. **A real TV will differ,** and none of these numbers holds capture, encoding, Wi-Fi or the panel. Not tested yet: a real TV (32-bit), the projector.
+
+To try it on a TV: install a `-PksVariant=dev` debug APK, read the live port in logcat ("receiver ready at …, live port N") and the code on the ready screen, then `KS_BEAM_LIVE=<TV address>:N KS_BEAM_LIVE_CODE=<code> KS_BEAM_HOLD_MS=20000 ./gradlew :shared:desktopTest --rerun --tests '*EmulatorLiveTest*'`. The slow way: `KS_BEAM_LIVE=slow KS_BEAM_RENDERER=<description address>`.

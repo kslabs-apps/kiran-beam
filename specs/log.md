@@ -1,3 +1,7 @@
+# 2026-12-27
+
+* **Added**: [Live screen](live.md), the network and Google TV part of showing a screen on the TV. DEV builds only until ks-sync's pairing is in.
+
 # 2026-12-24
 
 * **Update**: the only TV that answers is chosen after 1.5 seconds instead of when the 3-second search ends, and the Mac and Windows apps let the computer sleep when the TV rests, as the phone does ([Casting](casting.md); [Issues](issues.md), BM-009).
