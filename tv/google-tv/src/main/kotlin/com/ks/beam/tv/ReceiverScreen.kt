@@ -47,6 +47,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -215,7 +216,7 @@ private fun Ready(
                     extraTight -> Modifier.size(136.dp, 76.dp)
                     compact -> Modifier.size(180.dp, 101.dp)
                     else -> Modifier.size(280.dp, 158.dp)
-                },
+                }.clip(RoundedCornerShape(16.dp)),
             )
             Spacer(Modifier.height(if (extraTight) 8.dp else if (compact) 14.dp else 24.dp))
             Text(stringResource(Res.string.receiver_ready), color = Color.White, fontSize = if (extraTight) 32.sp else if (compact) 38.sp else 44.sp, fontWeight = FontWeight.SemiBold)

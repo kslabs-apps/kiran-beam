@@ -58,7 +58,7 @@ class SettingsAndResponsiveTest {
             version = "1.9.1",
             automatic = true,
             news = UpdateNews("1.9.2", listOf("Faster startup", "Bug fixes")),
-            step = UpdateStep.UpToDate,
+            step = UpdateStep.Idle,
         ),
     ) : AppUpdates {
         private val flow = MutableStateFlow(initial)
