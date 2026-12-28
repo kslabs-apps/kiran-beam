@@ -156,6 +156,7 @@ fun BeamApp(
         ThemeChoice.Dark -> true
         ThemeChoice.Light -> false
     }
+    SideEffect { platform.onAppearanceChanged(dark) }
     val scheme = platform.colorScheme(dark) ?: if (dark) BeamDarkColors else BeamLightColors
 
     MaterialTheme(colorScheme = scheme) {

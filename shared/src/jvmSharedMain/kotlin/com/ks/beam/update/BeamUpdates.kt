@@ -14,14 +14,30 @@ object BeamUpdateConfig {
     const val REPO = "kslabs-apps/kiran-beam"
     const val APP_KEY = "kiran-beam"
     const val PART = "app"
+    internal const val LEGACY_AUTO_KEY = "update.auto"
+    internal const val AUTOMATIC_KEY = "update.automatic"
+}
+
+/** Migrates the pre-1.9.1 `update.auto` preference into KS Core's `update.automatic` once. */
+fun migrateLegacyUpdateSettings(settings: SettingsStore) {
+    val legacy = settings.getString(BeamUpdateConfig.LEGACY_AUTO_KEY) ?: return
+    if (settings.getString(BeamUpdateConfig.AUTOMATIC_KEY) == null) {
+        if (legacy == "true" || legacy == "false") {
+            settings.putString(BeamUpdateConfig.AUTOMATIC_KEY, legacy)
+        }
+    }
+    settings.remove(BeamUpdateConfig.LEGACY_AUTO_KEY)
 }
 
 /** Adapts Kiran Beam's [SettingsStore] to KS Core's [UpdateStore]. */
-fun SettingsStore.asUpdateStore(): UpdateStore = object : UpdateStore {
-    override fun get(key: String): String? = this@asUpdateStore.getString(key)
-    override fun put(key: String, value: String?) {
-        if (value == null) this@asUpdateStore.remove(key)
-        else this@asUpdateStore.putString(key, value)
+fun SettingsStore.asUpdateStore(): UpdateStore {
+    migrateLegacyUpdateSettings(this)
+    return object : UpdateStore {
+        override fun get(key: String): String? = this@asUpdateStore.getString(key)
+        override fun put(key: String, value: String?) {
+            if (value == null) this@asUpdateStore.remove(key)
+            else this@asUpdateStore.putString(key, value)
+        }
     }
 }
 

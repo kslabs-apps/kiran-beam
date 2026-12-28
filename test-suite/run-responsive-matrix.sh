@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Permanent responsive UI matrix for Kiran Beam on canonical emulators only (never real living-room TV).
-# Holds KS-Suite/scripts/ks-lock.sh --device emulator for the full emulator phase, resets
-# wm size/density/font_scale/rotation on EXIT, and uninstalls DEV APKs afterward.
+# Covers portrait + landscape (hard-fails if landscape width <= height), EN + HI, font_scale 1.0 + 1.3,
+# Home + Settings, and KEYCODE_BACK inside Settings returning cleanly inside the app.
+# Holds KS-Suite/scripts/ks-lock.sh --device emulator for the full emulator phase, resets all overrides
+# on EXIT, uninstalls DEV APKs, and confirms the emulator shuts down cleanly.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,9 +30,14 @@ cleanup() {
     "$ADB" -s "$SERIAL" shell settings put system font_scale 1.0 >/dev/null 2>&1 || true
     "$ADB" -s "$SERIAL" shell settings put system accelerometer_rotation 1 >/dev/null 2>&1 || true
     "$ADB" -s "$SERIAL" shell settings put system user_rotation 0 >/dev/null 2>&1 || true
+    "$ADB" -s "$SERIAL" shell cmd locale set-app-locales com.ks.beam.dev --locales "" >/dev/null 2>&1 || true
     "$ADB" -s "$SERIAL" uninstall com.ks.beam.dev >/dev/null 2>&1 || true
     "$ADB" -s "$SERIAL" emu kill >/dev/null 2>&1 || true
     if [ -n "$EMU_PID" ]; then wait "$EMU_PID" >/dev/null 2>&1 || true; fi
+    for _ in $(seq 1 15); do
+      if ! "$ADB" devices | grep -q "$SERIAL"; then break; fi
+      sleep 1
+    done
   fi
 }
 trap cleanup EXIT
@@ -52,12 +59,16 @@ boot_avd() {
 }
 
 check_dump() {
-  local xml="$1" width="$2" height="$3" dpi="$4" label="$5"
-  python3 - "$xml" "$width" "$height" "$dpi" "$label" <<'PY'
+  local xml="$1" width="$2" height="$3" dpi="$4" label="$5" expect_landscape="${6:-0}"
+  python3 - "$xml" "$width" "$height" "$dpi" "$label" "$expect_landscape" <<'PY'
 import re, sys, xml.etree.ElementTree as ET
-xml_path, w, h, dpi, label = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), sys.argv[5]
-min_px = 47.0 * dpi / 160.0
+xml_path, w, h, dpi, label, expect_land = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6] == "1"
 tree = ET.parse(xml_path)
+root = tree.getroot()
+rot = root.attrib.get("rotation", "")
+if expect_land and w <= h:
+    raise SystemExit(f"FAIL {label}: expected landscape dimensions (width > height), got {w}x{h} (rotation={rot})")
+min_px = 47.0 * dpi / 160.0
 nodes = []
 for el in tree.iter("node"):
     if el.attrib.get("package") != "com.ks.beam.dev":
@@ -76,10 +87,46 @@ if not nodes:
 for l, t, r, b, name in nodes:
     if l < -2 or r > w + 2 or t < -2 or b > h + 2:
         raise SystemExit(f"FAIL {label}: clipped out of {w}x{h}: {name} [{l},{t}][{r},{b}]")
-    if (b - t) < min_px:
+    # Ignore scrolled-edge clipped items (bottom/top edge touching screen boundary)
+    fully_visible = t > 2 and b < h - 2
+    if fully_visible and (b - t) < min_px:
         raise SystemExit(f"FAIL {label}: height {b-t}px < 48dp ({min_px:.1f}px): {name}")
-print(f"PASS {label}: {len(nodes)} clickable targets checked")
+print(f"PASS {label} ({w}x{h}, rot={rot}): {len(nodes)} clickable targets checked")
 PY
+}
+
+png_size() {
+  python3 - "$1" <<'PY'
+import struct, sys
+with open(sys.argv[1], "rb") as f:
+    sig = f.read(8)
+    assert sig == b"\x89PNG\r\n\x1a\n", f"not a png: {sys.argv[1]}"
+    f.read(8)
+    w, h = struct.unpack(">II", f.read(8))
+    print(f"{w}x{h}")
+PY
+}
+
+open_settings() {
+  local xml="$1"
+  local coords
+  coords=$(python3 - "$xml" <<'PY'
+import re, sys, xml.etree.ElementTree as ET
+tree = ET.parse(sys.argv[1])
+for el in tree.iter("node"):
+    txt = (el.attrib.get("text") or "") + " " + (el.attrib.get("content-desc") or "")
+    if "Settings" in txt or "सेटिंग" in txt:
+        p = el
+        m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", p.attrib.get("bounds", ""))
+        if m:
+            l, t, r, b = map(int, m.groups())
+            print(f"{(l+r)//2} {(t+b)//2}")
+            raise SystemExit(0)
+raise SystemExit(1)
+PY
+)
+  "$ADB" -s "$SERIAL" shell input tap $coords
+  sleep 1
 }
 
 PHONE_APK="$ROOT/mobile/android/build/outputs/apk/debug/android-debug.apk"
@@ -89,6 +136,7 @@ TV_APK="$ROOT/tv/google-tv/build/outputs/apk/debug/google-tv-debug.apk"
 boot_avd "ks-phone-36"
 "$ADB" -s "$SERIAL" install -r "$PHONE_APK"
 "$ADB" -s "$SERIAL" shell settings put system accelerometer_rotation 0
+"$ADB" -s "$SERIAL" shell settings put system user_rotation 0
 
 SIZES=(
   "360x640dp:720x1280:320"
@@ -104,18 +152,65 @@ for entry in "${SIZES[@]}"; do
   IFS=x read -r w h <<< "$sz"
   "$ADB" -s "$SERIAL" shell wm size "$sz"
   "$ADB" -s "$SERIAL" shell wm density "$dpi"
-  for fs in 1.0 1.3; do
-    "$ADB" -s "$SERIAL" shell settings put system font_scale "$fs"
-    "$ADB" -s "$SERIAL" shell am start -W -S -n com.ks.beam.dev/com.ks.beam.android.MainActivity >/dev/null
-    sleep 2
-    xml="$OUT/phone-${name}-fs${fs}.xml"
-    "$ADB" -s "$SERIAL" shell uiautomator dump /sdcard/window_dump.xml >/dev/null
-    "$ADB" -s "$SERIAL" pull /sdcard/window_dump.xml "$xml" >/dev/null
-    check_dump "$xml" "$w" "$h" "$dpi" "phone-$name-fs$fs"
-    if [ "$name" = "pixel11" ] || [ "$name" = "idea-tab-pro" ]; then
-      "$ADB" -s "$SERIAL" exec-out screencap -p > "$OUT/phone-${name}-fs${fs}.png"
-    fi
+  for locale in en hi; do
+    "$ADB" -s "$SERIAL" shell cmd locale set-app-locales com.ks.beam.dev --locales "$locale"
+    for fs in 1.0 1.3; do
+      "$ADB" -s "$SERIAL" shell settings put system font_scale "$fs"
+      "$ADB" -s "$SERIAL" shell settings put system user_rotation 0
+      "$ADB" -s "$SERIAL" shell am start -W -S -n com.ks.beam.dev/com.ks.beam.android.MainActivity >/dev/null
+      sleep 2
+      xml="$OUT/phone-${name}-${locale}-fs${fs}-home.xml"
+      "$ADB" -s "$SERIAL" shell uiautomator dump /sdcard/window_dump.xml >/dev/null
+      "$ADB" -s "$SERIAL" pull /sdcard/window_dump.xml "$xml" >/dev/null
+      check_dump "$xml" "$w" "$h" "$dpi" "phone-$name-$locale-fs$fs-home" 0
+
+      if [ "$name" = "pixel11" ] || [ "$name" = "idea-tab-pro" ] || [ "$name" = "393x852dp" ]; then
+        open_settings "$xml"
+        sxml="$OUT/phone-${name}-${locale}-fs${fs}-settings.xml"
+        "$ADB" -s "$SERIAL" shell uiautomator dump /sdcard/window_dump.xml >/dev/null
+        "$ADB" -s "$SERIAL" pull /sdcard/window_dump.xml "$sxml" >/dev/null
+        check_dump "$sxml" "$w" "$h" "$dpi" "phone-$name-$locale-fs$fs-settings" 0
+        if [ "$fs" = "1.0" ] || [ "$locale" = "hi" ]; then
+          "$ADB" -s "$SERIAL" exec-out screencap -p > "$OUT/phone-${name}-${locale}-fs${fs}-settings.png"
+        fi
+        # Back inside Settings must close Settings and KEEP Kiran Beam in the foreground (never exit).
+        if [ "$name" = "pixel11" ] && [ "$locale" = "en" ] && [ "$fs" = "1.0" ]; then
+          "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_BACK
+          sleep 1
+          bxml="$OUT/phone-pixel11-after-back.xml"
+          "$ADB" -s "$SERIAL" shell uiautomator dump /sdcard/window_dump.xml >/dev/null
+          "$ADB" -s "$SERIAL" pull /sdcard/window_dump.xml "$bxml" >/dev/null
+          python3 - "$bxml" <<'PY'
+import sys, xml.etree.ElementTree as ET
+tree = ET.parse(sys.argv[1])
+texts = " ".join((el.attrib.get("text") or "") for el in tree.iter("node") if el.attrib.get("package") == "com.ks.beam.dev")
+assert "TVs and projectors" in texts and "Appearance" not in texts, f"FAIL KEYCODE_BACK from Settings: texts={texts[:200]}"
+print("PASS KEYCODE_BACK closes Settings and stays inside Kiran Beam")
+PY
+        fi
+      fi
+    done
   done
+done
+
+# Real landscape check on Pixel 11 and Lenovo Idea Tab Pro (hard-fails if width <= height)
+"$ADB" -s "$SERIAL" shell cmd locale set-app-locales com.ks.beam.dev --locales "en"
+"$ADB" -s "$SERIAL" shell settings put system font_scale 1.0
+for entry in "pixel11:1080x2424:420" "idea-tab-pro:1840x2944:340"; do
+  IFS=: read -r name sz dpi <<< "$entry"
+  "$ADB" -s "$SERIAL" shell wm size "$sz"
+  "$ADB" -s "$SERIAL" shell wm density "$dpi"
+  "$ADB" -s "$SERIAL" shell settings put system user_rotation 1
+  "$ADB" -s "$SERIAL" shell am start -W -S -n com.ks.beam.dev/com.ks.beam.android.MainActivity >/dev/null
+  sleep 2
+  png="$OUT/phone-${name}-landscape.png"
+  "$ADB" -s "$SERIAL" exec-out screencap -p > "$png"
+  actual="$(png_size "$png")"
+  IFS=x read -r aw ah <<< "$actual"
+  xml="$OUT/phone-${name}-landscape.xml"
+  "$ADB" -s "$SERIAL" shell uiautomator dump /sdcard/window_dump.xml >/dev/null
+  "$ADB" -s "$SERIAL" pull /sdcard/window_dump.xml "$xml" >/dev/null
+  check_dump "$xml" "$aw" "$ah" "$dpi" "phone-$name-landscape" 1
 done
 
 cleanup
@@ -129,6 +224,6 @@ sleep 3
 xml="$OUT/tv-lumio-55in.xml"
 "$ADB" -s "$SERIAL" shell uiautomator dump /sdcard/window_dump.xml >/dev/null
 "$ADB" -s "$SERIAL" pull /sdcard/window_dump.xml "$xml" >/dev/null
-check_dump "$xml" 1920 1080 320 "tv-lumio-9-55in-tv14"
+check_dump "$xml" 1920 1080 320 "tv-lumio-9-55in-tv14" 1
 "$ADB" -s "$SERIAL" exec-out screencap -p > "$OUT/tv-lumio-55in.png"
 echo "RESPONSIVE MATRIX COMPLETE -> $OUT"

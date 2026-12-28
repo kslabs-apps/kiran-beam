@@ -10,8 +10,10 @@ import android.os.LocaleList
 import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -28,6 +30,7 @@ import android.content.Intent
 import com.ks.beam.core.MediaSource
 import com.ks.beam.ui.BeamApp
 import com.ks.beam.ui.BeamPlatform
+import com.ks.beam.ui.BeamState
 import com.ks.beam.ui.CastLock
 import com.ks.beam.ui.CastSession
 import com.ks.beam.ui.LiveScreens
@@ -96,8 +99,23 @@ class MainActivity : ComponentActivity(), BeamPlatform {
         runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "0.0.0"
     }
 
+    @Volatile private var beamState: BeamState? = null
+    private var lastDarkSystemBars: Boolean? = null
+
     // The phone app's own APK from KS Beam's releases, never the TV app's.
-    override val updater by lazy { androidUpdater(this, settings, tv = false) }
+    override val updater by lazy {
+        androidUpdater(this, settings, tv = false, isBusy = { beamState?.isBusyForUpdate() == true })
+    }
+
+    override fun onAppearanceChanged(dark: Boolean) {
+        if (lastDarkSystemBars == dark) return
+        lastDarkSystemBars = dark
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !dark
+        controller.isAppearanceLightNavigationBars = !dark
+        val bars = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        enableEdgeToEdge(bars, bars)
+    }
 
     override suspend fun pickMedia(): MediaSource? {
         pending?.complete(null)
@@ -140,6 +158,9 @@ class MainActivity : ComponentActivity(), BeamPlatform {
         shown = true
         setContent {
             val state = rememberBeamState(this)
+            beamState = state
+            // Back closes Settings and returns to the active cast instead of leaving the app.
+            BackHandler(enabled = state.settingsOpen) { state.settingsOpen = false }
             LaunchedEffect(Unit) { updater.onAppOpened() }
             // Files shared to KS Beam from another app are cast like one chosen with the picker.
             LaunchedEffect(state) {

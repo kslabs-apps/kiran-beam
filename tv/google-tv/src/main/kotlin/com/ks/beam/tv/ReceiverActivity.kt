@@ -45,7 +45,14 @@ class ReceiverActivity : ComponentActivity() {
         runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "0.0.0"
     }
     // The TV app's own APK from KS Beam's releases, never the phone app's.
-    private val updater by lazy { androidUpdater(this, settings, tv = true) }
+    private val updater by lazy {
+        androidUpdater(
+            this,
+            settings,
+            tv = true,
+            isBusy = { tvIsBusyForUpdate(ReceiverService.showing, ReceiverService.target, ReceiverService.live?.now != null) },
+        )
+    }
 
     // Android 17 asks before an app reaches the local network; the receiver starts once the user
     // has answered (it is tried either way).
@@ -134,3 +141,7 @@ class ReceiverActivity : ComponentActivity() {
 /** Android 17: the permission to reach the local network (not yet named in Build.VERSION_CODES here). */
 private const val LOCAL_NETWORK_SDK = 37
 private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+
+/** True while a cast or live screen is showing on TV, so update pop-ups wait until it stops. */
+internal fun tvIsBusyForUpdate(showing: NowShowing?, target: ExoTarget?, liveShowing: Boolean): Boolean =
+    (showing != null && target != null) || liveShowing

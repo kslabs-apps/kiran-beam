@@ -74,6 +74,9 @@ interface BeamPlatform {
     @Composable
     fun colorScheme(): ColorScheme? = null
 
+    /** Called when the resolved app appearance (Dark vs Light) changes, so OS system bars stay in sync. */
+    fun onAppearanceChanged(dark: Boolean) {}
+
     /** Applies [language] to the interface below it (platform-specific resource lookup). */
     @Composable
     fun ProvideLanguage(language: String, content: @Composable () -> Unit)

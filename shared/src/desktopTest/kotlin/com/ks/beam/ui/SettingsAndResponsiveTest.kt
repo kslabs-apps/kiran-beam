@@ -25,7 +25,18 @@ import com.ks.beam.core.MediaSource
 import com.ks.beam.core.RendererFinder
 import com.ks.beam.core.SsdpDiscovery
 import com.ks.beam.update.BeamUpdateConfig
+import com.ks.beam.update.createBeamUpdates
+import com.ks.utility.appupdate.GitHubRepo
+import com.ks.utility.appupdate.HttpAnswer
+import com.ks.utility.appupdate.UpdateEngine
+import com.ks.utility.appupdate.UpdateHttp
+import com.ks.utility.appupdate.UpdateManifest
+import com.ks.utility.appupdate.UpdatePlatform
+import com.ks.utility.appupdate.VerifiedUpdate
 import com.ks.utility.appupdate.ui.AppUpdates
+import com.ks.utility.appupdate.ui.HandedTo
+import com.ks.utility.appupdate.ui.SharedAppUpdates
+import com.ks.utility.appupdate.ui.UpdateInstall
 import com.ks.utility.appupdate.ui.UpdateNews
 import com.ks.utility.appupdate.ui.UpdateStep
 import com.ks.utility.appupdate.ui.UpdatesState
@@ -76,8 +87,9 @@ class SettingsAndResponsiveTest {
     private class TestPlatform(
         override val updater: AppUpdates? = FakeUpdates(),
         override val appVersion: String = "1.9.1",
+        val appearanceCalls: MutableList<Boolean> = mutableListOf(),
     ) : BeamPlatform {
-        private val data = mutableMapOf<String, String>()
+        val data = mutableMapOf<String, String>()
         override val settings = object : SettingsStore {
             override fun getString(key: String) = data[key]
             override fun putString(key: String, value: String) { data[key] = value }
@@ -85,6 +97,7 @@ class SettingsAndResponsiveTest {
         }
         override val systemLanguages = listOf("en")
         override suspend fun pickMedia(): MediaSource? = null
+        override fun onAppearanceChanged(dark: Boolean) { appearanceCalls += dark }
         @Composable override fun ProvideLanguage(language: String, content: @Composable () -> Unit) {
             remember(language) { Locale.setDefault(Locale.forLanguageTag(language)) }
             key(language) { content() }
@@ -173,6 +186,25 @@ class SettingsAndResponsiveTest {
         }
     }
 
+    @Test fun settingsBackHandlerLeavesBeamAppActive() {
+        val platform = TestPlatform()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        try {
+            val state = BeamState(platform, scope, finder = RendererFinder(SsdpDiscovery(interfaceAddresses = { emptyList() })))
+            state.settingsOpen = true
+            val handled = state.handleKey(
+                androidx.compose.ui.input.key.KeyEvent(
+                    androidx.compose.ui.input.key.Key.Escape,
+                    androidx.compose.ui.input.key.KeyEventType.KeyDown,
+                ),
+            )
+            assertTrue(handled, "Escape inside Settings must be consumed")
+            assertFalse(state.settingsOpen, "Settings must close without exiting the app")
+        } finally {
+            scope.cancel()
+        }
+    }
+
     @Test fun senderAndSettingsFitAllSizesLanguagesThemesAndFontScales() {
         if (!draws) return
         val langs = listOf(false to "en", true to "hi")
@@ -205,6 +237,105 @@ class SettingsAndResponsiveTest {
                 }
             }
         }
+    }
+
+    @Test fun themeSwitchUpdatesSystemBarAppearanceFromBeamApp() {
+        if (!draws) return
+        val platform = TestPlatform()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        try {
+            val state = BeamState(platform, scope, finder = RendererFinder(SsdpDiscovery(interfaceAddresses = { emptyList() })))
+            val scene = ImageComposeScene(393 * 2, 852 * 2, Density(2f, 1f)) {
+                BeamApp(platform, state)
+            }
+            try {
+                state.chooseTheme(ThemeChoice.Dark)
+                var t = 0L
+                repeat(4) { t += 50_000_000; scene.render(t) }
+                assertEquals(true, platform.appearanceCalls.lastOrNull(), "Dark theme must request light status-bar icons")
+
+                state.chooseTheme(ThemeChoice.Light)
+                repeat(4) { t += 50_000_000; scene.render(t) }
+                assertEquals(false, platform.appearanceCalls.lastOrNull(), "Light theme must request dark status-bar icons even on dark system")
+            } finally {
+                scene.close()
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun legacyUpdateAutoMigratesOnceIntoAutomatic() {
+        val fakeInstall = object : UpdateInstall {
+            override fun downloadDir(): File = File(System.getProperty("java.io.tmpdir"), "ks-beam-legacy-test")
+            override fun install(update: VerifiedUpdate) = HandedTo.AndroidInstaller
+            override fun openLink(url: String) {}
+        }
+        for ((legacy, expected) in listOf("false" to false, "true" to true)) {
+            val platform = TestPlatform(updater = null)
+            platform.data["update.auto"] = legacy
+            val updates = createBeamUpdates(UpdatePlatform.ANDROID, "1.9.1", platform.settings, fakeInstall)
+            assertEquals(expected, updates.state.value.automatic, "legacy update.auto=$legacy")
+            assertEquals(legacy, platform.data["update.automatic"])
+            assertFalse("update.auto" in platform.data, "legacy key must be removed after migration")
+        }
+        // Existing update.automatic wins over legacy update.auto.
+        val existing = TestPlatform(updater = null)
+        existing.data["update.auto"] = "false"
+        existing.data["update.automatic"] = "true"
+        val updates = createBeamUpdates(UpdatePlatform.ANDROID, "1.9.1", existing.settings, fakeInstall)
+        assertTrue(updates.state.value.automatic)
+        assertEquals("true", existing.data["update.automatic"])
+        assertFalse("update.auto" in existing.data)
+    }
+
+    @Test fun busySessionDefersUpdatePopupUntilPlaybackEnds() {
+        val manifest = """
+            {"schema":1,"updated":"2026-12-28T00:00:00Z","apps":{"kiran-beam":{"app":{"android":{
+              "version":"1.9.2","tag":"android-v1.9.2","asset":"ks-beam-v1.9.2.apk",
+              "sha256":"${"a".repeat(64)}","summary":["Fix"]
+            }}}}}
+        """.trimIndent()
+        val http = object : UpdateHttp {
+            override fun get(url: String, headers: Map<String, String>, maxBytes: Int) =
+                if (url == UpdateManifest.URL || url == UpdateManifest.FALLBACK_URL) HttpAnswer(200, manifest.toByteArray())
+                else HttpAnswer(404, ByteArray(0))
+            override fun download(url: String, to: File, progress: (Long, Long) -> Unit) = error("not used")
+        }
+        val platform = TestPlatform(updater = null)
+        platform.data["update.automatic"] = "true"
+        var busy = true
+        val engine = UpdateEngine(
+            repo = requireNotNull(GitHubRepo.parse(BeamUpdateConfig.REPO)),
+            app = BeamUpdateConfig.APP_KEY,
+            part = BeamUpdateConfig.PART,
+            platform = UpdatePlatform.ANDROID,
+            currentVersion = "1.9.1",
+            store = object : com.ks.utility.appupdate.UpdateStore {
+                override fun get(key: String) = platform.data[key]
+                override fun put(key: String, value: String?) {
+                    if (value == null) platform.data.remove(key) else platform.data[key] = value
+                }
+            },
+            http = http,
+        )
+        val updates = SharedAppUpdates(
+            engine = engine,
+            system = object : UpdateInstall {
+                override fun downloadDir(): File = File(System.getProperty("java.io.tmpdir"), "ks-beam-busy-test")
+                override fun install(update: VerifiedUpdate) = HandedTo.AndroidInstaller
+                override fun openLink(url: String) {}
+            },
+            isBusy = { busy },
+            scope = CoroutineScope(Dispatchers.Unconfined),
+        )
+        updates.onAppOpened()
+        assertFalse(updates.state.value.popup, "UpdatePopup must wait while casting or live sharing")
+        assertTrue(engine.showAtStart, "deferred update must be queued for when session ends")
+
+        busy = false
+        updates.onAppOpened()
+        assertTrue(updates.state.value.popup, "UpdatePopup must show once playback/casting ends")
     }
 
     @Test fun tvSettingsLayoutFits43InchAndLarger() {
