@@ -186,7 +186,7 @@ class SettingsAndResponsiveTest {
         }
     }
 
-    @Test fun settingsBackHandlerLeavesBeamAppActive() {
+    @Test fun settingsEscapeKeyClosesSettingsAndLeavesBeamAppActive() {
         val platform = TestPlatform()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         try {
@@ -336,6 +336,62 @@ class SettingsAndResponsiveTest {
         busy = false
         updates.onAppOpened()
         assertTrue(updates.state.value.popup, "UpdatePopup must show once playback/casting ends")
+    }
+
+    @Test fun receiverUpdatePopupHidesDuringCastAndLiveAndReturnsWhenIdle() {
+        if (!draws) return
+        val updates = FakeUpdates(
+            UpdatesState(
+                version = "1.9.1",
+                automatic = true,
+                news = UpdateNews("1.9.2", listOf("Bug fixes")),
+                popup = true,
+                step = UpdateStep.Idle,
+            ),
+        )
+        val platform = TestPlatform(updates)
+        val showing = androidx.compose.runtime.mutableStateOf(false)
+        val live = androidx.compose.runtime.mutableStateOf(false)
+        val scene = ImageComposeScene(960 * 2, 540 * 2, Density(2f, 1f)) {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF7C5CFF), background = Color(0xFF0F0F14), surface = Color(0xFF1C1B24))) {
+                platform.ProvideLanguage("en") {
+                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        ReceiverUpdatePopup(showing = showing.value, live = live.value, updates = updates, appName = "Kiran Beam")
+                    }
+                }
+            }
+        }
+        fun popupVisible(): Boolean {
+            var t = 0L
+            repeat(6) { t += 50_000_000; scene.render(t) }
+            val nodes = mutableListOf<SemanticsNode>()
+            fun collect(n: SemanticsNode) { nodes += n; n.children.forEach(::collect) }
+            scene.semanticsOwners.forEach { collect(it.rootSemanticsNode) }
+            return nodes.any { n ->
+                n.config.getOrNull(SemanticsProperties.TestTag) == com.ks.utility.appupdate.ui.UpdateTags.INSTALL ||
+                    n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { "1.9.2" in it.text }
+            }
+        }
+        try {
+            assertTrue(popupVisible(), "UpdatePopup should be shown while receiver is idle")
+            assertTrue(updates.state.value.popup)
+
+            showing.value = true
+            assertFalse(popupVisible(), "UpdatePopup must hide while a cast is showing")
+            assertTrue(updates.state.value.popup, "UpdatePopup state must stay pending until dismissed")
+
+            showing.value = false
+            assertTrue(popupVisible(), "UpdatePopup must reappear when cast ends")
+
+            live.value = true
+            assertFalse(popupVisible(), "UpdatePopup must hide while a live screen share is active")
+            assertTrue(updates.state.value.popup)
+
+            live.value = false
+            assertTrue(popupVisible(), "UpdatePopup must reappear when live screen share ends")
+        } finally {
+            scene.close()
+        }
     }
 
     @Test fun tvSettingsLayoutFits43InchAndLarger() {

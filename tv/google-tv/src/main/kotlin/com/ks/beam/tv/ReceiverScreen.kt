@@ -82,9 +82,9 @@ import com.ks.beam.resources.receiver_ready
 import com.ks.beam.resources.settings_title
 import com.ks.beam.ui.FocusableTextButton
 import com.ks.beam.ui.LanguageChoice
+import com.ks.beam.ui.ReceiverUpdatePopup
 import com.ks.beam.ui.SettingsScreen
 import com.ks.utility.appupdate.ui.AppUpdates
-import com.ks.utility.appupdate.ui.UpdatePopup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -160,7 +160,7 @@ fun ReceiverScreen(
                 }
                 if (showing != null) BackHandler { target?.stop() }
             }
-            updates?.let { UpdatePopup(it, appName) }
+            ReceiverUpdatePopup(showing = showing != null, live = screen != null, updates = updates, appName = appName)
         }
     }
 }

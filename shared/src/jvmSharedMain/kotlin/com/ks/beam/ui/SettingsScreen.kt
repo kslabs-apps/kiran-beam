@@ -52,6 +52,7 @@ import com.ks.beam.resources.settings_title
 import com.ks.beam.resources.settings_version
 import com.ks.beam.resources.settings_website
 import com.ks.utility.appupdate.ui.AppUpdates
+import com.ks.utility.appupdate.ui.UpdatePopup
 import com.ks.utility.appupdate.ui.UpdatesSection
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -206,5 +207,13 @@ fun FocusableTextButton(text: String, onClick: () -> Unit, modifier: Modifier = 
         modifier = modifier.heightIn(min = 48.dp),
     ) {
         Text(text, maxLines = 1)
+    }
+}
+
+/** Shows the update pop-up only while the receiver is idle (never over a cast or live screen share). */
+@Composable
+fun ReceiverUpdatePopup(showing: Boolean, live: Boolean, updates: AppUpdates?, appName: String) {
+    if (!showing && !live) {
+        updates?.let { UpdatePopup(it, appName) }
     }
 }
