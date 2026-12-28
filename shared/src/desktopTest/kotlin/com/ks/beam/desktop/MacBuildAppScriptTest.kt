@@ -59,6 +59,7 @@ class MacBuildAppScriptTest {
             val script = copyBuildScript(repo)
             val bin = File(tmp, "bin").apply { mkdirs() }
             val fakeHome = File(tmp, "home").apply { mkdirs() }
+            val fakeSdk = File(fakeHome, "Library/Android/sdk").apply { mkdirs() }
             val jdk = makeFakeJdk(File(tmp, "temurin-17.jdk/Contents/Home"))
             val staleMain = File(repo, "desktop/mac/build/compose/tmp/main/runtime/old").apply { parentFile.mkdirs(); writeText("stale") }
             val staleRelease = File(repo, "desktop/mac/build/compose/tmp/main-release/runtime/old").apply { parentFile.mkdirs(); writeText("stale") }
@@ -69,6 +70,8 @@ class MacBuildAppScriptTest {
                     #!/bin/sh
                     echo "JAVA_HOME=${'$'}JAVA_HOME" > "${argsLog.path}"
                     echo "KS_BUILD_JAVA_HOME=${'$'}KS_BUILD_JAVA_HOME" >> "${argsLog.path}"
+                    echo "ANDROID_HOME=${'$'}ANDROID_HOME" >> "${argsLog.path}"
+                    echo "ANDROID_SDK_ROOT=${'$'}ANDROID_SDK_ROOT" >> "${argsLog.path}"
                     echo "STALE_MAIN_EXISTS=$(test -e '${staleMain.parentFile.path}' && echo yes || echo no)" >> "${argsLog.path}"
                     echo "STALE_RELEASE_EXISTS=$(test -e '${staleRelease.parentFile.path}' && echo yes || echo no)" >> "${argsLog.path}"
                     for a in "${'$'}@"; do echo "ARG:${'$'}a" >> "${argsLog.path}"; done
@@ -85,6 +88,8 @@ class MacBuildAppScriptTest {
             val pb = ProcessBuilder("sh", script.path, ":desktop:mac:createReleaseDistributable", "1.9.1", "prod")
             pb.environment()["HOME"] = fakeHome.path
             pb.environment()["KS_TEMURIN_17_HOME"] = jdk.path
+            pb.environment().remove("ANDROID_HOME")
+            pb.environment().remove("ANDROID_SDK_ROOT")
             pb.environment()["PATH"] = "${bin.path}:${System.getenv("PATH")}"
             pb.redirectErrorStream(true)
             val proc = pb.start()
@@ -97,6 +102,8 @@ class MacBuildAppScriptTest {
             assertTrue(logged.contains("STALE_RELEASE_EXISTS=no"), logged)
             assertTrue(logged.contains("JAVA_HOME=${jdk.path}"), logged)
             assertTrue(logged.contains("KS_BUILD_JAVA_HOME=${jdk.path}"), logged)
+            assertTrue(logged.contains("ANDROID_HOME=${fakeSdk.path}"), logged)
+            assertTrue(logged.contains("ANDROID_SDK_ROOT=${fakeSdk.path}"), logged)
             assertTrue(logged.contains("ARG:--no-daemon"), logged)
             assertTrue(logged.contains("ARG::desktop:mac:createReleaseDistributable"), logged)
             assertTrue(logged.contains("ARG:-PversionName=1.9.1"), logged)
@@ -117,6 +124,7 @@ class MacBuildAppScriptTest {
             val script = copyBuildScript(repo)
             val bin = File(tmp, "bin").apply { mkdirs() }
             val fakeHome = File(tmp, "home").apply { mkdirs() }
+            val fakeSdk = File(fakeHome, "Library/Android/sdk").apply { mkdirs() }
             val gradleMarker = File(tmp, "gradle-called")
             File(repo, "gradlew").apply {
                 writeText("#!/bin/sh\necho called > \"${gradleMarker.path}\"\nexit 0\n")
@@ -131,6 +139,7 @@ class MacBuildAppScriptTest {
                 gradleMarker.delete()
                 val pb = ProcessBuilder("sh", script.path, ":desktop:mac:createDistributable", "1.9.1", "dev")
                 pb.environment()["HOME"] = fakeHome.path
+                pb.environment()["ANDROID_HOME"] = fakeSdk.path
                 if (jdkEnv != null) pb.environment()["KS_TEMURIN_17_HOME"] = jdkEnv
                 else pb.environment().remove("KS_TEMURIN_17_HOME")
                 pb.environment()["PATH"] = "${bin.path}:${System.getenv("PATH")}"
@@ -177,6 +186,59 @@ class MacBuildAppScriptTest {
             assertNotEquals(0, c4, o4)
             assertTrue(o4.contains("/opt/homebrew/"), o4)
             assertFalse(gradleMarker.exists())
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+
+    @Test fun preservesExplicitAndroidHomeAndRejectsMissingSdk() {
+        if (System.getProperty("os.name").orEmpty().startsWith("Windows")) return
+        val tmp = Files.createTempDirectory("ks-beam-android-home-").toFile()
+        try {
+            val repo = File(tmp, "repo").apply { mkdirs() }
+            val script = copyBuildScript(repo)
+            val bin = File(tmp, "bin").apply { mkdirs() }
+            val fakeHome = File(tmp, "home").apply { mkdirs() }
+            val jdk = makeFakeJdk(File(tmp, "temurin-17.jdk/Contents/Home"))
+            val customSdk = File(tmp, "custom-sdk").apply { mkdirs() }
+            val argsLog = File(tmp, "gradle-args.txt")
+            File(repo, "gradlew").apply {
+                writeText("#!/bin/sh\necho \"ANDROID_HOME=\${ANDROID_HOME}\" > \"${argsLog.path}\"\necho \"ANDROID_SDK_ROOT=\${ANDROID_SDK_ROOT}\" >> \"${argsLog.path}\"\nexit 0\n")
+                setExecutable(true)
+            }
+            File(bin, "otool").apply {
+                writeText("#!/bin/sh\necho \"\$2:\"\necho \"\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\"\n")
+                setExecutable(true)
+            }
+
+            // Explicit valid ANDROID_HOME is preserved.
+            val pbOk = ProcessBuilder("sh", script.path, ":desktop:mac:createReleaseDistributable", "1.9.1", "prod")
+            pbOk.environment()["HOME"] = fakeHome.path
+            pbOk.environment()["KS_TEMURIN_17_HOME"] = jdk.path
+            pbOk.environment()["ANDROID_HOME"] = customSdk.path
+            pbOk.environment().remove("ANDROID_SDK_ROOT")
+            pbOk.environment()["PATH"] = "${bin.path}:${System.getenv("PATH")}"
+            pbOk.redirectErrorStream(true)
+            val procOk = pbOk.start()
+            val outOk = procOk.inputStream.bufferedReader().readText()
+            assertEquals(0, procOk.waitFor(), outOk)
+            val logged = argsLog.readText()
+            assertTrue(logged.contains("ANDROID_HOME=${customSdk.path}"), logged)
+            assertTrue(logged.contains("ANDROID_SDK_ROOT=${customSdk.path}"), logged)
+
+            // Nonexistent explicit ANDROID_HOME is rejected before Gradle runs.
+            argsLog.delete()
+            val pbBad = ProcessBuilder("sh", script.path, ":desktop:mac:createReleaseDistributable", "1.9.1", "prod")
+            pbBad.environment()["HOME"] = fakeHome.path
+            pbBad.environment()["KS_TEMURIN_17_HOME"] = jdk.path
+            pbBad.environment()["ANDROID_HOME"] = File(tmp, "missing-sdk").path
+            pbBad.environment()["PATH"] = "${bin.path}:${System.getenv("PATH")}"
+            pbBad.redirectErrorStream(true)
+            val procBad = pbBad.start()
+            val outBad = procBad.inputStream.bufferedReader().readText()
+            assertNotEquals(0, procBad.waitFor(), outBad)
+            assertTrue(outBad.contains("Android SDK not found"), outBad)
+            assertFalse(argsLog.exists())
         } finally {
             tmp.deleteRecursively()
         }

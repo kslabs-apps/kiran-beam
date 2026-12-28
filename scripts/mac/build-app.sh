@@ -75,6 +75,30 @@ fi
 rm -rf "$ROOT/desktop/mac/build/compose/tmp/main/runtime" \
        "$ROOT/desktop/mac/build/compose/tmp/main-release/runtime"
 
+# Resolve ANDROID_HOME portably so Gradle finds the Android SDK in own-computer releases.
+if [ -z "${ANDROID_HOME:-}" ]; then
+    if [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -d "$ANDROID_SDK_ROOT" ]; then
+        ANDROID_HOME=$ANDROID_SDK_ROOT
+    else
+        for sdk_cand in \
+            "$HOME/Library/Android/sdk" \
+            "/Users/Shared/Android/sdk" \
+            "/opt/homebrew/share/android-commandlinetools"; do
+            if [ -d "$sdk_cand" ]; then
+                ANDROID_HOME=$sdk_cand
+                break
+            fi
+        done
+    fi
+fi
+
+if [ -z "${ANDROID_HOME:-}" ] || [ ! -d "$ANDROID_HOME" ]; then
+    echo "ERROR: Android SDK not found. Set ANDROID_HOME or install the Android SDK at \$HOME/Library/Android/sdk." >&2
+    exit 1
+fi
+
+export ANDROID_HOME
+export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
 export JAVA_HOME="$TEMURIN_HOME"
 export KS_BUILD_JAVA_HOME="$TEMURIN_HOME"
 exec "$ROOT/gradlew" --no-daemon "$TASK" \

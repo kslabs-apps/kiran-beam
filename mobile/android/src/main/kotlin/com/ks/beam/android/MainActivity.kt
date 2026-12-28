@@ -2,6 +2,7 @@ package com.ks.beam.android
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.projection.MediaProjectionManager
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -100,21 +101,31 @@ class MainActivity : ComponentActivity(), BeamPlatform {
     }
 
     @Volatile private var beamState: BeamState? = null
-    private var lastDarkSystemBars: Boolean? = null
+    private val systemBars = SystemBarsSync(
+        apply = ::applySystemBars,
+        post = { block -> window.decorView.post(block) },
+    )
 
     // The phone app's own APK from KS Beam's releases, never the TV app's.
     override val updater by lazy {
         androidUpdater(this, settings, tv = false, isBusy = { beamState?.isBusyForUpdate() == true })
     }
 
-    override fun onAppearanceChanged(dark: Boolean) {
-        if (lastDarkSystemBars == dark) return
-        lastDarkSystemBars = dark
+    private fun applySystemBars(dark: Boolean) {
+        val bars = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        enableEdgeToEdge(bars, bars)
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.isAppearanceLightStatusBars = !dark
         controller.isAppearanceLightNavigationBars = !dark
-        val bars = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-        enableEdgeToEdge(bars, bars)
+    }
+
+    override fun onAppearanceChanged(dark: Boolean) {
+        systemBars.onAppearanceChanged(dark)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        systemBars.onConfigurationChanged()
     }
 
     override suspend fun pickMedia(): MediaSource? {
