@@ -115,7 +115,7 @@ import re, sys, xml.etree.ElementTree as ET
 tree = ET.parse(sys.argv[1])
 for el in tree.iter("node"):
     txt = (el.attrib.get("text") or "") + " " + (el.attrib.get("content-desc") or "")
-    if "Settings" in txt or "सेटिंग" in txt:
+    if "Settings" in txt or "सेटिंग्स" in txt:
         p = el
         m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", p.attrib.get("bounds", ""))
         if m:
@@ -226,4 +226,95 @@ xml="$OUT/tv-lumio-55in.xml"
 "$ADB" -s "$SERIAL" pull /sdcard/window_dump.xml "$xml" >/dev/null
 check_dump "$xml" 1920 1080 320 "tv-lumio-9-55in-tv14" 1
 "$ADB" -s "$SERIAL" exec-out screencap -p > "$OUT/tv-lumio-55in.png"
+open_settings "$xml"
+sxml="$OUT/tv-lumio-55in-settings.xml"
+spng="$OUT/tv-lumio-55in-settings.png"
+"$ADB" -s "$SERIAL" shell uiautomator dump /sdcard/window_dump.xml >/dev/null
+"$ADB" -s "$SERIAL" pull /sdcard/window_dump.xml "$sxml" >/dev/null
+check_dump "$sxml" 1920 1080 320 "tv-lumio-9-55in-tv14-settings" 1
+"$ADB" -s "$SERIAL" exec-out screencap -p > "$spng"
+python3 - "$spng" "$sxml" <<'PY'
+import re, struct, sys, xml.etree.ElementTree as ET, zlib
+
+png_path, xml_path = sys.argv[1], sys.argv[2]
+tree = ET.parse(xml_path)
+box = None
+for el in tree.iter("node"):
+    if el.attrib.get("package") != "com.ks.beam.dev":
+        continue
+    t = (el.attrib.get("text") or "").strip()
+    if t in ("Settings", "सेटिंग्स"):
+        m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", el.attrib.get("bounds", ""))
+        if m:
+            box = tuple(map(int, m.groups()))
+            break
+assert box is not None, "FAIL tv-lumio-9-55in-tv14-settings: Settings heading not found"
+
+with open(png_path, "rb") as f:
+    assert f.read(8) == b"\x89PNG\r\n\x1a\n", "not a png"
+    idat = bytearray()
+    w = h = color_type = bit_depth = None
+    while True:
+        hdr = f.read(8)
+        if not hdr:
+            break
+        length, ctype = struct.unpack(">I4s", hdr)
+        data = f.read(length)
+        f.read(4)
+        if ctype == b"IHDR":
+            w, h, bit_depth, color_type, _, _, interlace = struct.unpack(">IIBBBBB", data)
+            assert bit_depth == 8 and interlace == 0 and color_type in (2, 6), f"unsupported png format {bit_depth}/{color_type}/{interlace}"
+        elif ctype == b"IDAT":
+            idat.extend(data)
+        elif ctype == b"IEND":
+            break
+
+bpp = 4 if color_type == 6 else 3
+stride = w * bpp
+raw = zlib.decompress(bytes(idat))
+rows = []
+pos = 0
+for _ in range(h):
+    ft = raw[pos]; pos += 1
+    row = bytearray(raw[pos:pos + stride]); pos += stride
+    prev = rows[-1] if rows else bytearray(stride)
+    if ft == 1:
+        for i in range(bpp, stride): row[i] = (row[i] + row[i - bpp]) & 0xFF
+    elif ft == 2:
+        for i in range(stride): row[i] = (row[i] + prev[i]) & 0xFF
+    elif ft == 3:
+        for i in range(stride):
+            a = row[i - bpp] if i >= bpp else 0
+            row[i] = (row[i] + ((a + prev[i]) >> 1)) & 0xFF
+    elif ft == 4:
+        for i in range(stride):
+            a = row[i - bpp] if i >= bpp else 0
+            b = prev[i]
+            c = prev[i - bpp] if i >= bpp else 0
+            p = a + b - c
+            pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+            pr = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+            row[i] = (row[i] + pr) & 0xFF
+    rows.append(row)
+
+def lum(r, g, b):
+    def ch(v):
+        s = v / 255.0
+        return s / 12.92 if s <= 0.03928 else ((s + 0.055) / 1.055) ** 2.4
+    return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
+
+bg_lum = lum(0x0F, 0x0F, 0x14)
+l, t, r, b = box
+best = 1.0
+for y in range(max(0, t), min(h, b)):
+    row = rows[y]
+    for x in range(max(0, l), min(w, r)):
+        i = x * bpp
+        pl = lum(row[i], row[i + 1], row[i + 2])
+        ratio = (max(pl, bg_lum) + 0.05) / (min(pl, bg_lum) + 0.05)
+        if ratio > best:
+            best = ratio
+assert best >= 4.5, f"FAIL tv-lumio-9-55in-tv14-settings: heading contrast {best:.2f} < 4.5"
+print(f"PASS tv-lumio-9-55in-tv14-settings heading contrast: {best:.2f}:1")
+PY
 echo "RESPONSIVE MATRIX COMPLETE -> $OUT"

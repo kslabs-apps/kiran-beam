@@ -3,8 +3,11 @@ package com.ks.beam.core.live
 import com.ks.beam.core.AvTransport
 import com.ks.beam.core.DeviceDescription
 import com.ks.beam.core.MediaServer
+import com.ks.beam.core.Renderer
+import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
@@ -13,8 +16,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Sends the made-up moving picture to a running TV app of a DEV build, by the quick way:
- *   KS_BEAM_LIVE=<address>:<live port from logcat> KS_BEAM_LIVE_CODE=<code on the TV> KS_BEAM_HOLD_MS=20000 \
+ * Sends the made-up moving picture to a running TV app of a DEV build, by the quick way using safe
+ * ks-sync J-PAKE pairing:
+ *   KS_BEAM_LIVE=<address>:<live port from logcat> KS_BEAM_LIVE_CODE=<code on the TV> \
+ *     KS_BEAM_RENDERER=<description url> (or KS_BEAM_PAIR_PORT=<pair port>) KS_BEAM_HOLD_MS=20000 \
  *     ./gradlew :shared:desktopTest --tests '*EmulatorLiveTest*'
  * or by the slow way to any player: KS_BEAM_LIVE=slow KS_BEAM_RENDERER=<description address>
  * (KS_BEAM_MEDIA_HOST=10.0.2.2 for an emulator). Skipped when KS_BEAM_LIVE is not set.
@@ -78,12 +83,45 @@ class EmulatorLiveTest {
             cast.close()
             return
         }
+        assertTrue(LiveSyncNative.ensureLoaded(), "libks_sync must load to pair with the TV")
+        val host = to.substringBeforeLast(':')
+        val livePort = to.substringAfterLast(':').toInt()
+        val pin = assertNotNull(System.getenv("KS_BEAM_LIVE_CODE"), "KS_BEAM_LIVE_CODE is required")
+        val rendererUrl = System.getenv("KS_BEAM_RENDERER")?.takeIf { it.isNotBlank() }
+        val explicitPairPort = System.getenv("KS_BEAM_PAIR_PORT")?.toIntOrNull()
+        val tvRenderer = when {
+            rendererUrl != null -> assertNotNull(DeviceDescription.fetch(rendererUrl), "could not fetch $rendererUrl")
+            explicitPairPort != null -> Renderer(
+                id = "emulator-tv",
+                name = "TV",
+                manufacturer = "",
+                model = "",
+                avTransportUrl = "http://$host:$livePort/",
+                avTransportType = "",
+                livePort = livePort,
+                pairPort = explicitPairPort,
+            )
+            else -> throw AssertionError("Set KS_BEAM_RENDERER=<description url> or KS_BEAM_PAIR_PORT=<pair port> for safe ks-sync pairing")
+        }
+        val tmpDir = Files.createTempDirectory("ks-beam-emulator-live-").toFile()
+        val pairing = try {
+            val memoryBox = object : SecretBox {
+                override fun wrap(plain: ByteArray): ByteArray = plain.copyOf()
+                override fun unwrap(sealed: ByteArray): ByteArray = sealed.copyOf()
+            }
+            val store = LivePairingStore(File(tmpDir, "live-pairing.enc"), memoryBox)
+            val attempt = KsSyncPairer(store).pair(tvRenderer, pin, "aiDevTest")
+            assertTrue(attempt is PairAttempt.Paired, "safe ks-sync pairing failed: $attempt")
+            attempt.pairing
+        } finally {
+            tmpDir.deleteRecursively()
+        }
         val source = Moving()
         val ready = CountDownLatch(1)
         val from = System.nanoTime()
         val sender = QuickSender(
-            InetSocketAddress(to.substringBeforeLast(':'), to.substringAfterLast(':').toInt()),
-            DevOnlyCodePairing(assertNotNull(System.getenv("KS_BEAM_LIVE_CODE"))), "aiDevTest", onReady = ready::countDown, onEnd = ends::add,
+            InetSocketAddress(host, livePort),
+            pairing, "aiDevTest", onReady = ready::countDown, onEnd = ends::add,
         )
         sender.start()
         assertTrue(ready.await(5, TimeUnit.SECONDS), "ended: $ends")

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -124,43 +125,45 @@ fun ReceiverScreen(
     )
     MaterialTheme(colorScheme = darkScheme) {
         val appName = stringResource(Res.string.app_name)
-        Box(Modifier.fillMaxSize().background(Color(0xFF0F0F14))) {
-            val screen = live?.now
-            if (screen != null) {
-                Live(live, screen)
-                BackHandler { live.stop() }
-                return@Box
-            }
-            if (settingsOpen && showing == null) {
-                Box(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 32.dp), contentAlignment = Alignment.TopCenter) {
-                    SettingsScreen(
-                        appVersion = appVersion,
-                        languageChoice = languageChoice,
-                        onLanguage = onLanguage,
-                        updates = updates,
-                        onBack = { settingsOpen = false },
-                    )
+        Surface(Modifier.fillMaxSize(), color = Color(0xFF0F0F14), contentColor = Color.White) {
+            Box(Modifier.fillMaxSize()) {
+                val screen = live?.now
+                if (screen != null) {
+                    Live(live, screen)
+                    BackHandler { live.stop() }
+                    return@Box
                 }
-                BackHandler { settingsOpen = false }
-            } else {
-                when (showing) {
-                    null -> Ready(
-                        name, online, canShowOverApps, onAllowOverApps, updates,
-                        onOpenSettings = { settingsOpen = true },
-                        liveCode = live?.code,
-                        pairedDevices = live?.pairedDevices.orEmpty(),
-                        forgetFailed = live?.forgetFailed == true,
-                        hasLive = live != null,
-                        onShowPin = { live?.showPin() },
-                        onForgetDevice = { live?.forgetDevice(it) },
-                    )
-                    is NowShowing.Media -> if (target != null) Playback(target)
-                    is NowShowing.Photo -> Photo(showing.url, showing.title)
-                    is NowShowing.CannotPlay -> Message(stringResource(Res.string.receiver_cant_play, showing.title))
+                if (settingsOpen && showing == null) {
+                    Box(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 32.dp), contentAlignment = Alignment.TopCenter) {
+                        SettingsScreen(
+                            appVersion = appVersion,
+                            languageChoice = languageChoice,
+                            onLanguage = onLanguage,
+                            updates = updates,
+                            onBack = { settingsOpen = false },
+                        )
+                    }
+                    BackHandler { settingsOpen = false }
+                } else {
+                    when (showing) {
+                        null -> Ready(
+                            name, online, canShowOverApps, onAllowOverApps, updates,
+                            onOpenSettings = { settingsOpen = true },
+                            liveCode = live?.code,
+                            pairedDevices = live?.pairedDevices.orEmpty(),
+                            forgetFailed = live?.forgetFailed == true,
+                            hasLive = live != null,
+                            onShowPin = { live?.showPin() },
+                            onForgetDevice = { live?.forgetDevice(it) },
+                        )
+                        is NowShowing.Media -> if (target != null) Playback(target)
+                        is NowShowing.Photo -> Photo(showing.url, showing.title)
+                        is NowShowing.CannotPlay -> Message(stringResource(Res.string.receiver_cant_play, showing.title))
+                    }
+                    if (showing != null) BackHandler { target?.stop() }
                 }
-                if (showing != null) BackHandler { target?.stop() }
+                ReceiverUpdatePopup(showing = showing != null, live = screen != null, updates = updates, appName = appName)
             }
-            ReceiverUpdatePopup(showing = showing != null, live = screen != null, updates = updates, appName = appName)
         }
     }
 }

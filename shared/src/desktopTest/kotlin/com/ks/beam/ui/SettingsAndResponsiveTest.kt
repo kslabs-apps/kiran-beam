@@ -1,5 +1,6 @@
 package com.ks.beam.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -21,6 +22,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import java.io.ByteArrayInputStream
+import javax.imageio.ImageIO
+import kotlin.math.pow
 import com.ks.beam.core.MediaSource
 import com.ks.beam.core.RendererFinder
 import com.ks.beam.core.SsdpDiscovery
@@ -394,29 +398,118 @@ class SettingsAndResponsiveTest {
         }
     }
 
+    private fun relativeLuminance(rgb: Int): Double {
+        fun channel(v: Int): Double {
+            val s = v / 255.0
+            return if (s <= 0.03928) s / 12.92 else ((s + 0.055) / 1.055).pow(2.4)
+        }
+        val r = (rgb ushr 16) and 0xFF
+        val g = (rgb ushr 8) and 0xFF
+        val b = rgb and 0xFF
+        return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+    }
+
+    private fun contrastRatio(rgbA: Int, rgbB: Int): Double {
+        val la = relativeLuminance(rgbA)
+        val lb = relativeLuminance(rgbB)
+        return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
+    }
+
+    private fun maxHeadingContrastAgainstBackground(
+        pngBytes: ByteArray,
+        scene: ImageComposeScene,
+        headingText: String,
+        bgRgb: Int = 0x0F0F14,
+    ): Double {
+        val nodes = mutableListOf<SemanticsNode>()
+        fun collect(n: SemanticsNode) { nodes += n; n.children.forEach(::collect) }
+        scene.semanticsOwners.forEach { collect(it.rootSemanticsNode) }
+        val heading = nodes.firstOrNull { n ->
+            n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == headingText }
+        } ?: error("heading '$headingText' not found in semantics")
+        val img = ImageIO.read(ByteArrayInputStream(pngBytes))
+        val b = heading.boundsInRoot
+        val x0 = b.left.toInt().coerceIn(0, img.width - 1)
+        val y0 = b.top.toInt().coerceIn(0, img.height - 1)
+        val x1 = b.right.toInt().coerceIn(x0 + 1, img.width)
+        val y1 = b.bottom.toInt().coerceIn(y0 + 1, img.height)
+        var best = 1.0
+        for (y in y0 until y1) {
+            for (x in x0 until x1) {
+                val c = contrastRatio(img.getRGB(x, y) and 0xFFFFFF, bgRgb)
+                if (c > best) best = c
+            }
+        }
+        return best
+    }
+
+    private fun tvDarkScheme() = darkColorScheme(
+        primary = Color(0xFF7C5CFF),
+        onPrimary = Color.White,
+        secondaryContainer = Color(0xFF2A2440),
+        onSecondaryContainer = Color(0xFFE6E0FF),
+        background = Color(0xFF0F0F14),
+        surface = Color(0xFF0F0F14),
+        surfaceVariant = Color(0xFF1C1B24),
+        onSurfaceVariant = Color(0xFFB4B0C6),
+        outlineVariant = Color(0xFF322F45),
+    )
+
+    @Test fun tvSettingsContainerRendersReadableContrastAndCatchesBareBoxBug() {
+        if (!draws) return
+        val updates = FakeUpdates()
+        val platform = TestPlatform(updates)
+        fun renderHeadingContrast(useSurface: Boolean): Double {
+            val scene = ImageComposeScene(960 * 2, 540 * 2, Density(2f, 1f)) {
+                MaterialTheme(colorScheme = tvDarkScheme()) {
+                    platform.ProvideLanguage("en") {
+                        if (useSurface) {
+                            Surface(Modifier.fillMaxSize(), color = Color(0xFF0F0F14), contentColor = Color.White) {
+                                Box(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 32.dp), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+                                    SettingsScreen("1.9.1", LanguageChoice.English, {}, updates, {})
+                                }
+                            }
+                        } else {
+                            Box(Modifier.fillMaxSize().background(Color(0xFF0F0F14))) {
+                                Box(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 32.dp), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+                                    SettingsScreen("1.9.1", LanguageChoice.English, {}, updates, {})
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            try {
+                var t = 0L
+                repeat(6) { t += 50_000_000; scene.render(t) }
+                val png = scene.render(t).encodeToData(EncodedImageFormat.PNG)!!.bytes
+                return maxHeadingContrastAgainstBackground(png, scene, "Settings", 0x0F0F14)
+            } finally {
+                scene.close()
+            }
+        }
+
+        val brokenContrast = renderHeadingContrast(useSurface = false)
+        assertTrue(brokenContrast < 4.5, "bare Box without Surface must fail readability check (got $brokenContrast)")
+
+        val fixedContrast = renderHeadingContrast(useSurface = true)
+        assertTrue(fixedContrast >= 4.5, "ReceiverScreen Surface(0xFF0F0F14, White) must have >= 4.5:1 text contrast (got $fixedContrast)")
+    }
+
     @Test fun tvSettingsLayoutFits43InchAndLarger() {
         if (!draws) return
         val tv = Viewport("tv-960x540", 960, 540)
         for ((hi, lang) in listOf(false to "en", true to "hi")) {
+            val expectedTitle = if (hi) "सेटिंग्स" else "Settings"
             for ((fs, fsTag) in listOf(1.0f to "fs10", 1.3f to "fs13")) {
                 val updates = FakeUpdates()
                 val platform = TestPlatform(updates)
                 val choice = if (hi) LanguageChoice.Hindi else LanguageChoice.English
                 val shot = "tv-settings-$lang-$fsTag"
                 checkScene("tv-settings-$lang", tv, fs, shot) {
-                    MaterialTheme(
-                        colorScheme = darkColorScheme(
-                            primary = Color(0xFF7C5CFF),
-                            onPrimary = Color.White,
-                            background = Color(0xFF0F0F14),
-                            surface = Color(0xFF0F0F14),
-                            surfaceVariant = Color(0xFF1C1B24),
-                            onSurfaceVariant = Color(0xFFB4B0C6),
-                            outlineVariant = Color(0xFF322F45),
-                        ),
-                    ) {
+                    MaterialTheme(colorScheme = tvDarkScheme()) {
                         platform.ProvideLanguage(lang) {
-                            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                            Surface(Modifier.fillMaxSize(), color = Color(0xFF0F0F14), contentColor = Color.White) {
                                 Box(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 32.dp), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
                                     SettingsScreen(
                                         appVersion = "1.9.1",
@@ -429,6 +522,32 @@ class SettingsAndResponsiveTest {
                             }
                         }
                     }
+                }
+                val contrastScene = ImageComposeScene(tv.widthDp * 2, tv.heightDp * 2, Density(2f, fs)) {
+                    MaterialTheme(colorScheme = tvDarkScheme()) {
+                        platform.ProvideLanguage(lang) {
+                            Surface(Modifier.fillMaxSize(), color = Color(0xFF0F0F14), contentColor = Color.White) {
+                                Box(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 32.dp), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+                                    SettingsScreen(
+                                        appVersion = "1.9.1",
+                                        languageChoice = choice,
+                                        onLanguage = {},
+                                        updates = updates,
+                                        onBack = {},
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                try {
+                    var t = 0L
+                    repeat(6) { t += 50_000_000; contrastScene.render(t) }
+                    val png = contrastScene.render(t).encodeToData(EncodedImageFormat.PNG)!!.bytes
+                    val ratio = maxHeadingContrastAgainstBackground(png, contrastScene, expectedTitle, 0x0F0F14)
+                    assertTrue(ratio >= 4.5, "tv-settings-$lang-$fsTag '$expectedTitle' contrast too low: $ratio")
+                } finally {
+                    contrastScene.close()
                 }
             }
         }
