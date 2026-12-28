@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import com.ks.beam.ui.rememberBeamState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.ColorScheme
 import android.net.Uri
 import android.content.Intent
@@ -91,13 +92,12 @@ class MainActivity : ComponentActivity(), BeamPlatform {
     override val systemLanguages: List<String>
         get() = systemLanguageTags()
 
+    override val appVersion: String by lazy {
+        runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "0.0.0"
+    }
+
     // The phone app's own APK from KS Beam's releases, never the TV app's.
     override val updater by lazy { androidUpdater(this, settings, tv = false) }
-
-    override fun onDestroy() {
-        updater.close()
-        super.onDestroy()
-    }
 
     override suspend fun pickMedia(): MediaSource? {
         pending?.complete(null)
@@ -128,9 +128,7 @@ class MainActivity : ComponentActivity(), BeamPlatform {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // The interface is always dark, so the system's icons are always light, also in the light theme.
-        val bars = SystemBarStyle.dark(Color.TRANSPARENT)
-        enableEdgeToEdge(bars, bars)
+        enableEdgeToEdge()
         takeShared(intent)
         if (Build.VERSION.SDK_INT >= LOCAL_NETWORK_SDK && !granted(LOCAL_NETWORK)) askLocalNetwork.launch(LOCAL_NETWORK) else show()
     }
@@ -142,6 +140,7 @@ class MainActivity : ComponentActivity(), BeamPlatform {
         shown = true
         setContent {
             val state = rememberBeamState(this)
+            LaunchedEffect(Unit) { updater.onAppOpened() }
             // Files shared to KS Beam from another app are cast like one chosen with the picker.
             LaunchedEffect(state) {
                 for (uri in sharedFiles) {
@@ -171,10 +170,12 @@ class MainActivity : ComponentActivity(), BeamPlatform {
         uri?.let { sharedFiles.trySend(it) }
     }
 
-    /** Material You on Android 12+: the interface takes its colours from the wallpaper (dark). */
+    /** Material You on Android 12+: adapts to the user's chosen Light/Dark theme. */
     @Composable
-    override fun colorScheme(): ColorScheme? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) dynamicDarkColorScheme(this) else null
+    override fun colorScheme(dark: Boolean): ColorScheme? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
+        } else null
 }
 
 /** Android 17: the permission to reach the local network (not yet named in Build.VERSION_CODES here). */

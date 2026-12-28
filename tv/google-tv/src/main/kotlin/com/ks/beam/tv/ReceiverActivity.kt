@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,9 @@ class ReceiverActivity : ComponentActivity() {
     private val settings by lazy { PrefsStore(getSharedPreferences("settings", MODE_PRIVATE)) }
     private var languageChoice by mutableStateOf(LanguageChoice.System)
     private var canShowOverApps by mutableStateOf(true)
+    private val appVersion by lazy {
+        runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "0.0.0"
+    }
     // The TV app's own APK from KS Beam's releases, never the phone app's.
     private val updater by lazy { androidUpdater(this, settings, tv = true) }
 
@@ -60,6 +64,7 @@ class ReceiverActivity : ComponentActivity() {
             ReceiverService.start(this)
         }
         setContent {
+            LaunchedEffect(Unit) { updater.onAppOpened() }
             ProvideAndroidLanguage(resolveLanguage(languageChoice, systemLanguageTags())) {
                 val ready = stringResource(Res.string.receiver_ready)
                 SideEffect { ReceiverService.readyLabel = ready }
@@ -77,15 +82,11 @@ class ReceiverActivity : ComponentActivity() {
                     canShowOverApps = canShowOverApps,
                     onAllowOverApps = ::openOverAppsSetting,
                     updates = updater,
+                    appVersion = appVersion,
                     live = live,
                 )
             }
         }
-    }
-
-    override fun onDestroy() {
-        updater.close()
-        super.onDestroy()
     }
 
     override fun onStart() {

@@ -77,6 +77,9 @@ class BeamState(
     var languageChoice by mutableStateOf(platform.settings.languageChoice()); private set
     val language: String get() = resolveLanguage(languageChoice, platform.systemLanguages)
 
+    var themeChoice by mutableStateOf(platform.settings.themeChoice()); private set
+    var settingsOpen by mutableStateOf(false)
+
     /** "Show on the TV"; null where the platform can't read its screen. A cast and a showing never both run. */
     val live: LiveState? = platform.live?.let { screens ->
         val useTestPairing = pairing != null
@@ -130,6 +133,11 @@ class BeamState(
     fun chooseLanguage(choice: LanguageChoice) {
         languageChoice = choice
         platform.settings.setLanguageChoice(choice)
+    }
+
+    fun chooseTheme(choice: ThemeChoice) {
+        themeChoice = choice
+        platform.settings.setThemeChoice(choice)
     }
 
     private var again: Job? = null
