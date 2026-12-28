@@ -10,6 +10,7 @@ import com.ks.beam.core.Renderer
 interface SettingsStore {
     fun getString(key: String): String?
     fun putString(key: String, value: String)
+    fun remove(key: String) { putString(key, "") }
 }
 
 /** The OS setting that can keep KS Beam from the network without telling it. */
@@ -60,12 +61,21 @@ interface BeamPlatform {
     fun openLivePairer(): com.ks.beam.core.live.PairerStatus =
         livePairer?.let { com.ks.beam.core.live.PairerStatus.Ready(it) } ?: com.ks.beam.core.live.PairerStatus.Never
 
-    /** KS Beam's updates from its GitHub releases (the "App updates" section); null in tests. */
-    val updater: com.ks.beam.update.UpdateService? get() = null
+    /** Running app version (e.g. `1.9.1`, or `0.0.0` from source). */
+    val appVersion: String get() = "0.0.0"
 
-    /** The OS's own colours (Android 12+: from the wallpaper); null keeps KS Beam's. */
+    /** Kiran Beam's shared KS Core `0.39.0` updater; null in tests or DEV builds. */
+    val updater: com.ks.utility.appupdate.ui.AppUpdates? get() = null
+
+    /** The OS's own colours (Android 12+: from the wallpaper; Windows: High Contrast); null keeps Kiran Beam's. */
+    @Composable
+    fun colorScheme(dark: Boolean): ColorScheme? = colorScheme()
+
     @Composable
     fun colorScheme(): ColorScheme? = null
+
+    /** Called when the resolved app appearance (Dark vs Light) changes, so OS system bars stay in sync. */
+    fun onAppearanceChanged(dark: Boolean) {}
 
     /** Applies [language] to the interface below it (platform-specific resource lookup). */
     @Composable
@@ -135,6 +145,21 @@ fun resolveLanguage(choice: LanguageChoice, preferred: List<String>): String = w
         .firstOrNull { it in supportedLanguages }
         ?: "en"
 }
+
+/** The user's appearance choice. */
+enum class ThemeChoice(val saved: String) {
+    System("system"),
+    Dark("dark"),
+    Light("light");
+
+    companion object {
+        fun parse(saved: String?): ThemeChoice = entries.firstOrNull { it.saved == saved } ?: System
+    }
+}
+
+private const val THEME_KEY = "theme"
+fun SettingsStore.themeChoice(): ThemeChoice = ThemeChoice.parse(getString(THEME_KEY))
+fun SettingsStore.setThemeChoice(choice: ThemeChoice) = putString(THEME_KEY, choice.saved)
 
 private const val LANGUAGE_KEY = "language"
 fun SettingsStore.languageChoice(): LanguageChoice = LanguageChoice.parse(getString(LANGUAGE_KEY))

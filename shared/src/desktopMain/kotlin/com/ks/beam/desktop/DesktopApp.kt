@@ -76,6 +76,10 @@ private class PrefsSettings : SettingsStore {
         prefs.put(key, value)
         prefs.flush()
     }
+    override fun remove(key: String) {
+        prefs.remove(key)
+        prefs.flush()
+    }
 }
 
 private class DesktopPlatform(
@@ -109,10 +113,15 @@ private class DesktopPlatform(
 
     /** Stops a running cast before the updater quits the app for its installer. */
     var beforeQuit: () -> Unit = {}
+    var isBusy: () -> Boolean = { false }
+
+    override val appVersion: String = desktopAppVersion()
 
     // Not during the start-up check (CI): it makes no internet request. A DEV build stands beside the
     // released app and must not install that one.
-    override val updater = if (!LiveBuild.DEV && System.getenv("KS_BEAM_SMOKE_TEST").isNullOrBlank()) desktopUpdater(settings) { beforeQuit() } else null
+    override val updater = if (!LiveBuild.DEV && System.getenv("KS_BEAM_SMOKE_TEST").isNullOrBlank()) {
+        desktopUpdater(settings, beforeQuit = { beforeQuit() }, isBusy = { isBusy() })
+    } else null
 
     override suspend fun pickMedia(): MediaSource? {
         // Runs on the Swing thread (Compose's main dispatcher); the modal dialog keeps events flowing.
@@ -217,6 +226,7 @@ fun runDesktopApp(options: DesktopOptions) {
     application {
         val state = rememberBeamState(platform)
         platform.beforeQuit = state::stopBeforeExit
+        platform.isBusy = { state.cast != null || state.live?.busy == true }
         // Quitting (closing the window, or the app menu's Quit on macOS) tells the TV to stop first.
         LaunchedEffect(state) {
             runCatching {
@@ -253,6 +263,7 @@ fun runDesktopApp(options: DesktopOptions) {
             LaunchedEffect(window) {
                 options.onWindow(window)
                 UpdateConfirm.confirmStartup()
+                platform.updater?.onAppOpened()
                 acceptDroppedFiles(window)
                 smokeTest(options)
             }

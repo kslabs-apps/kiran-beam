@@ -1,21 +1,13 @@
 package com.ks.beam.tv
 
-import android.annotation.SuppressLint
-import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
-import android.graphics.Matrix
-import android.media.ExifInterface
-import android.os.Build
 import android.view.KeyEvent
 import android.view.SurfaceView
-import android.view.WindowManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.media3.ui.DefaultTimeBar
-import java.io.ByteArrayInputStream
 import java.lang.ref.WeakReference
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -36,10 +28,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -54,6 +48,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -67,6 +62,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.PlayerView
 import com.ks.beam.resources.Res
+import com.ks.beam.resources.app_name
 import com.ks.beam.resources.live_code
 import com.ks.beam.resources.live_code_pair_hint
 import com.ks.beam.resources.live_forget_device
@@ -84,18 +80,16 @@ import com.ks.beam.resources.receiver_no_network
 import com.ks.beam.resources.receiver_over_apps
 import com.ks.beam.resources.receiver_over_apps_allow
 import com.ks.beam.resources.receiver_ready
+import com.ks.beam.resources.settings_title
+import com.ks.beam.ui.FocusableTextButton
 import com.ks.beam.ui.LanguageChoice
-import com.ks.beam.ui.LanguageMenu
-import com.ks.beam.ui.UpdateNotice
-import com.ks.beam.ui.UpdatesButton
-import com.ks.beam.ui.updateNoticeShown
-import com.ks.beam.update.UpdateService
+import com.ks.beam.ui.ReceiverUpdatePopup
+import com.ks.beam.ui.SettingsScreen
+import com.ks.utility.appupdate.ui.AppUpdates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
-import java.net.HttpURLConnection
-import java.net.URL
 
 private val Accent = Color(0xFF7C5CFF)
 
@@ -113,32 +107,63 @@ fun ReceiverScreen(
     onLanguage: (LanguageChoice) -> Unit,
     canShowOverApps: Boolean = true,
     onAllowOverApps: () -> Unit = {},
-    updates: UpdateService? = null,
+    updates: AppUpdates? = null,
+    appVersion: String = "0.0.0",
     live: LiveView? = null,
 ) {
-    MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Color(0xFF0F0F14))) {
-        Box(Modifier.fillMaxSize().background(Color(0xFF0F0F14))) {
-            val screen = live?.now
-            if (screen != null) {
-                Live(live, screen)
-                BackHandler { live.stop() }
-                return@Box
+    var settingsOpen by remember { mutableStateOf(false) }
+    val darkScheme = darkColorScheme(
+        primary = Accent,
+        onPrimary = Color.White,
+        secondaryContainer = Color(0xFF2A2440),
+        onSecondaryContainer = Color(0xFFE6E0FF),
+        background = Color(0xFF0F0F14),
+        surface = Color(0xFF0F0F14),
+        surfaceVariant = Color(0xFF1C1B24),
+        onSurfaceVariant = Color(0xFFB4B0C6),
+        outlineVariant = Color(0xFF322F45),
+    )
+    MaterialTheme(colorScheme = darkScheme) {
+        val appName = stringResource(Res.string.app_name)
+        Surface(Modifier.fillMaxSize(), color = Color(0xFF0F0F14), contentColor = Color.White) {
+            Box(Modifier.fillMaxSize()) {
+                val screen = live?.now
+                if (screen != null) {
+                    Live(live, screen)
+                    BackHandler { live.stop() }
+                    return@Box
+                }
+                if (settingsOpen && showing == null) {
+                    Box(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 32.dp), contentAlignment = Alignment.TopCenter) {
+                        SettingsScreen(
+                            appVersion = appVersion,
+                            languageChoice = languageChoice,
+                            onLanguage = onLanguage,
+                            updates = updates,
+                            onBack = { settingsOpen = false },
+                        )
+                    }
+                    BackHandler { settingsOpen = false }
+                } else {
+                    when (showing) {
+                        null -> Ready(
+                            name, online, canShowOverApps, onAllowOverApps, updates,
+                            onOpenSettings = { settingsOpen = true },
+                            liveCode = live?.code,
+                            pairedDevices = live?.pairedDevices.orEmpty(),
+                            forgetFailed = live?.forgetFailed == true,
+                            hasLive = live != null,
+                            onShowPin = { live?.showPin() },
+                            onForgetDevice = { live?.forgetDevice(it) },
+                        )
+                        is NowShowing.Media -> if (target != null) Playback(target)
+                        is NowShowing.Photo -> Photo(showing.url, showing.title)
+                        is NowShowing.CannotPlay -> Message(stringResource(Res.string.receiver_cant_play, showing.title))
+                    }
+                    if (showing != null) BackHandler { target?.stop() }
+                }
+                ReceiverUpdatePopup(showing = showing != null, live = screen != null, updates = updates, appName = appName)
             }
-            when (showing) {
-                null -> Ready(
-                    name, online, languageChoice, onLanguage, canShowOverApps, onAllowOverApps, updates,
-                    liveCode = live?.code,
-                    pairedDevices = live?.pairedDevices.orEmpty(),
-                    forgetFailed = live?.forgetFailed == true,
-                    hasLive = live != null,
-                    onShowPin = { live?.showPin() },
-                    onForgetDevice = { live?.forgetDevice(it) },
-                )
-                is NowShowing.Media -> if (target != null) Playback(target)
-                is NowShowing.Photo -> Photo(showing.url, showing.title)
-                is NowShowing.CannotPlay -> Message(stringResource(Res.string.receiver_cant_play, showing.title))
-            }
-            if (showing != null) BackHandler { target?.stop() }
         }
     }
 }
@@ -148,11 +173,10 @@ fun ReceiverScreen(
 private fun Ready(
     name: String,
     online: Boolean,
-    choice: LanguageChoice,
-    onLanguage: (LanguageChoice) -> Unit,
     canShowOverApps: Boolean,
     onAllowOverApps: () -> Unit,
-    updates: UpdateService?,
+    updates: AppUpdates?,
+    onOpenSettings: () -> Unit,
     liveCode: String?,
     pairedDevices: List<PairedPeer> = emptyList(),
     forgetFailed: Boolean = false,
@@ -160,11 +184,24 @@ private fun Ready(
     onShowPin: () -> Unit = {},
     onForgetDevice: (String) -> Unit = {},
 ) {
+    val updateNews = updates?.state?.collectAsState()?.value?.news
     Box(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = if (hasLive && !canShowOverApps) 24.dp else 32.dp)) {
         val focus = remember { FocusRequester() }
-        Row(Modifier.align(Alignment.TopEnd)) {
-            updates?.let { UpdatesButton(it) }
-            Box(Modifier.focusRequester(focus)) { LanguageMenu(choice, onLanguage) }
+        Box(Modifier.align(Alignment.TopEnd)) {
+            FocusableTextButton(
+                text = stringResource(Res.string.settings_title),
+                onClick = onOpenSettings,
+                modifier = Modifier.focusRequester(focus),
+            )
+            if (updateNews != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 10.dp, end = 6.dp)
+                        .size(8.dp)
+                        .background(Accent, CircleShape),
+                )
+            }
         }
         LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
         Column(
@@ -172,22 +209,19 @@ private fun Ready(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            // Every TV size lays out 960 x 540 dp; keep banner compact when pairing controls,
-            // overlay hint, or update notice are shown so nothing clips in English or Hindi.
-            val notice = updates?.let { updateNoticeShown(it) } == true
+            // Every TV size lays out 960 x 540 dp; keep banner compact when pairing controls
+            // or overlay hint are shown so nothing clips in English or Hindi.
             val extraTight = !canShowOverApps && hasLive
-            val compact = !canShowOverApps || notice || hasLive
-            if (canShowOverApps || !notice) {
-                Image(
-                    painterResource(R.drawable.tv_banner), contentDescription = null,
-                    modifier = when {
-                        extraTight -> Modifier.size(136.dp, 76.dp)
-                        compact -> Modifier.size(180.dp, 101.dp)
-                        else -> Modifier.size(280.dp, 158.dp)
-                    },
-                )
-                Spacer(Modifier.height(if (extraTight) 8.dp else if (compact) 14.dp else 24.dp))
-            }
+            val compact = !canShowOverApps || hasLive
+            Image(
+                painterResource(R.drawable.tv_banner), contentDescription = null,
+                modifier = when {
+                    extraTight -> Modifier.size(136.dp, 76.dp)
+                    compact -> Modifier.size(180.dp, 101.dp)
+                    else -> Modifier.size(280.dp, 158.dp)
+                }.clip(RoundedCornerShape(16.dp)),
+            )
+            Spacer(Modifier.height(if (extraTight) 8.dp else if (compact) 14.dp else 24.dp))
             Text(stringResource(Res.string.receiver_ready), color = Color.White, fontSize = if (extraTight) 32.sp else if (compact) 38.sp else 44.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(if (extraTight) 4.dp else if (compact) 8.dp else 14.dp))
             Text(
@@ -260,7 +294,7 @@ private fun Ready(
                             containerColor = Color(0xFF2A2440),
                             contentColor = Color(0xFFE6E0FF),
                         ),
-                        modifier = Modifier.heightIn(min = 46.dp).onFocusChanged { pairFocused = it.isFocused }
+                        modifier = Modifier.heightIn(min = 48.dp).onFocusChanged { pairFocused = it.isFocused }
                             .border(3.dp, if (pairFocused) Color.White else Color.Transparent, RoundedCornerShape(50)),
                         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
                     ) {
@@ -273,7 +307,7 @@ private fun Ready(
                         OutlinedButton(
                             onClick = { onForgetDevice(peer.id) },
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFDCD8EB)),
-                            modifier = Modifier.heightIn(min = 46.dp).onFocusChanged { forgetFocused = it.isFocused }
+                            modifier = Modifier.heightIn(min = 48.dp).onFocusChanged { forgetFocused = it.isFocused }
                                 .border(3.dp, if (forgetFocused) Color.White else Color(0xFF3E3A54), RoundedCornerShape(50)),
                             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                         ) {
@@ -295,18 +329,13 @@ private fun Ready(
                 Button(
                     onClick = onAllowOverApps,
                     // A clear focus ring for the remote (Google TV guidelines).
-                    modifier = Modifier.heightIn(min = if (extraTight) 44.dp else 56.dp).onFocusChanged { focused = it.isFocused }
+                    modifier = Modifier.heightIn(min = if (extraTight) 48.dp else 56.dp).onFocusChanged { focused = it.isFocused }
                         .border(3.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(50)),
                     contentPadding = PaddingValues(horizontal = 28.dp, vertical = if (extraTight) 6.dp else 12.dp),
                 ) {
                     // The button style's 20 sp line clips Devanagari at this size.
                     Text(stringResource(Res.string.receiver_over_apps_allow), fontSize = if (extraTight) 17.sp else 20.sp, lineHeight = if (extraTight) 24.sp else 30.sp)
                 }
-            }
-            // The remote reaches its buttons with down.
-            if (notice && updates != null) {
-                Spacer(Modifier.height(24.dp))
-                UpdateNotice(updates, Modifier.widthIn(max = 720.dp))
             }
         }
     }
@@ -382,66 +411,6 @@ private fun Message(text: String) {
         }
     }
 }
-
-/** The display's real resolution (a 4K TV reports 4K here even when its interface runs at 1080p). */
-private fun displaySize(context: Context): Pair<Int, Int> {
-    @Suppress("DEPRECATION")
-    val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) context.display
-    else (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay
-    val mode = display?.mode
-    val w = mode?.physicalWidth ?: 1920
-    val h = mode?.physicalHeight ?: 1080
-    return maxOf(w, h) to minOf(w, h)
-}
-
-/**
- * Downloads a photo (at most 40 MB), decodes it no larger than [screen] needs and turns it upright
- * from its EXIF orientation (phone photos are often stored sideways).
- */
-// The framework ExifInterface reads streams correctly from API 25; minSdk is 26, so no AndroidX copy.
-@SuppressLint("ExifInterface")
-private fun loadPhoto(url: String, screen: Pair<Int, Int>): Bitmap? = runCatching {
-    val c = URL(url).openConnection() as HttpURLConnection
-    c.connectTimeout = 5000
-    c.readTimeout = 15000
-    val bytes = c.inputStream.use { input ->
-        val out = java.io.ByteArrayOutputStream()
-        val buffer = ByteArray(64 * 1024)
-        while (true) {
-            val n = input.read(buffer)
-            if (n < 0) break
-            out.write(buffer, 0, n)
-            if (out.size() > 40 * 1024 * 1024) error("photo too large")
-        }
-        out.toByteArray()
-    }
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    val orientation = runCatching {
-        ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-    val sideways = orientation in listOf(
-        ExifInterface.ORIENTATION_ROTATE_90, ExifInterface.ORIENTATION_ROTATE_270,
-        ExifInterface.ORIENTATION_TRANSPOSE, ExifInterface.ORIENTATION_TRANSVERSE,
-    )
-    // The size as it will be shown (upright), against the screen.
-    val (w, h) = if (sideways) bounds.outHeight to bounds.outWidth else bounds.outWidth to bounds.outHeight
-    var sample = 1
-    while (w / (sample * 2) >= screen.first || h / (sample * 2) >= screen.second) sample *= 2
-    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-    val matrix = Matrix()
-    when (orientation) {
-        ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
-        ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
-        ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
-        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
-        ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
-        ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f) }
-        ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(270f); matrix.postScale(-1f, 1f) }
-        else -> return@runCatching decoded
-    }
-    Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
-}.getOrNull()
 
 /** Held this many key repeats (about half a second), the remote seeks in [HELD_STEP_MS] steps. */
 private const val HOLD_REPEATS = 3

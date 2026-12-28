@@ -35,12 +35,12 @@
   "steps": {
     "compile": [
       {
-        "run": ["./gradlew", "--no-daemon", ":desktop:mac:createReleaseDistributable", "-PversionName={version}", "-PksVariant=prod"],
+        "run": ["sh", "scripts/mac/build-app.sh", ":desktop:mac:createReleaseDistributable", "{version}", "prod"],
         "platform": "mac",
         "variant": "prod"
       },
       {
-        "run": ["./gradlew", "--no-daemon", ":desktop:mac:createDistributable", "-PversionName={version}", "-PksVariant=dev"],
+        "run": ["sh", "scripts/mac/build-app.sh", ":desktop:mac:createDistributable", "{version}", "dev"],
         "platform": "mac",
         "variant": "dev"
       },

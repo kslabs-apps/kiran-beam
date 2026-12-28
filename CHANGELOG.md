@@ -2,6 +2,12 @@
 
 All notable changes to Kiran Beam are documented in this file.
 
+## [1.9.1] - 2026-12-28
+
+### Changed
+- **Simpler Settings:** combined Updates and Language into a single Settings view with Light, Dark, and System appearance choices, clear section spacing, larger touch targets, and easier remote navigation on TV.
+- **Shared app updater:** moved Mac, Windows, Android phone, and Google TV to the suite's shared updater with download resume, retries, clearer cancel and rollback messages, and automatic resume after returning to the app on Android.
+
 ## [1.9.0] - 2026-12-27
 
 ### Added

@@ -1,5 +1,12 @@
 package com.ks.beam.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.collectAsState
+import com.ks.beam.resources.settings_title
+import com.ks.utility.appupdate.ui.UpdatePopup
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -87,10 +95,6 @@ import com.ks.beam.resources.cast_stop
 import com.ks.beam.resources.cast_to
 import com.ks.beam.resources.cast_unsupported
 import com.ks.beam.resources.common_close
-import com.ks.beam.resources.common_language
-import com.ks.beam.resources.common_language_english
-import com.ks.beam.resources.common_language_hindi
-import com.ks.beam.resources.common_language_system
 import com.ks.beam.resources.common_pause
 import com.ks.beam.resources.devices_choose
 import com.ks.beam.resources.devices_empty
@@ -106,8 +110,9 @@ import com.ks.beam.resources.live_stop
 import org.jetbrains.compose.resources.stringResource
 
 private val Accent = Color(0xFF7C5CFF)
+private val AccentLight = Color(0xFF5B3FD6)
 
-private val BeamColors = darkColorScheme(
+private val BeamDarkColors = darkColorScheme(
     primary = Accent,
     onPrimary = Color.White,
     secondaryContainer = Color(0xFF2A2440),
@@ -115,9 +120,23 @@ private val BeamColors = darkColorScheme(
     background = Color(0xFF0F0F14),
     surface = Color(0xFF0F0F14),
     surfaceVariant = Color(0xFF1C1B24),
+    onSurfaceVariant = Color(0xFFB4B0C6),
+    outlineVariant = Color(0xFF322F45),
 )
 
-/** The whole interface, shared by Android, Windows and macOS. */
+private val BeamLightColors = lightColorScheme(
+    primary = AccentLight,
+    onPrimary = Color.White,
+    secondaryContainer = Color(0xFFEAE5FF),
+    onSecondaryContainer = Color(0xFF1F164D),
+    background = Color(0xFFF7F7FA),
+    surface = Color(0xFFF7F7FA),
+    surfaceVariant = Color(0xFFECEBF2),
+    onSurface = Color(0xFF17161F),
+    onSurfaceVariant = Color(0xFF565266),
+    outlineVariant = Color(0xFFD5D2E0),
+)
+
 /**
  * The sender's interface. Desktop entry points create [state] themselves so the window's menus and
  * keys reach it; [contentPadding] keeps content clear of a macOS title bar drawn over the window.
@@ -132,7 +151,15 @@ fun BeamApp(
     // The cast ends with the interface (window closed, app swiped away), releasing its lock.
     DisposableEffect(state) { onDispose { state.stop(); state.live?.giveWay() } }
 
-    MaterialTheme(colorScheme = platform.colorScheme() ?: BeamColors) {
+    val dark = when (state.themeChoice) {
+        ThemeChoice.System -> isSystemInDarkTheme()
+        ThemeChoice.Dark -> true
+        ThemeChoice.Light -> false
+    }
+    SideEffect { platform.onAppearanceChanged(dark) }
+    val scheme = platform.colorScheme(dark) ?: if (dark) BeamDarkColors else BeamLightColors
+
+    MaterialTheme(colorScheme = scheme) {
         platform.ProvideLanguage(state.language) {
             // The OS's media controls (Android notification) show these, in the chosen language.
             val labels = CastLabels(
@@ -146,6 +173,7 @@ fun BeamApp(
             )
             val stopShowing = stringResource(Res.string.live_stop)
             val showing = stringResource(Res.string.live_show)
+            val appName = stringResource(Res.string.app_name)
             SideEffect { state.labels = labels; state.live?.label(showing, stopShowing) }
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 BoxWithConstraints(
@@ -155,26 +183,40 @@ fun BeamApp(
                     val cast = state.cast
                     val live = state.live?.takeIf { it.tv != null }
                     // A wide window (a desktop, a tablet) keeps the TVs beside the cast controls.
-                    val twoPanes = maxWidth >= 840.dp && cast != null
+                    val twoPanes = maxWidth >= 840.dp && cast != null && !state.settingsOpen
                     Column(Modifier.widthIn(max = if (twoPanes) 1200.dp else 720.dp).fillMaxSize().padding(20.dp)) {
-                        Header(state)
-                        Spacer(Modifier.height(16.dp))
-                        platform.updater?.let { UpdateNotice(it, Modifier.padding(bottom = 16.dp)) }
-                        state.error?.let { ErrorBanner(it) { state.error = null } }
-                        if (live != null) {
-                            LivePanel(live)
-                        } else if (twoPanes && cast != null) {
-                            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-                                Column(Modifier.weight(1f)) { DevicePanel(state) }
-                                Column(Modifier.weight(1f)) { CastPanel(state, cast.renderer, cast.media.name) }
+                        if (state.settingsOpen) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                                SettingsScreen(
+                                    appVersion = platform.appVersion,
+                                    languageChoice = state.languageChoice,
+                                    onLanguage = state::chooseLanguage,
+                                    themeChoice = state.themeChoice,
+                                    onTheme = state::chooseTheme,
+                                    updates = platform.updater,
+                                    onBack = { state.settingsOpen = false },
+                                )
                             }
-                        } else if (cast != null) {
-                            CastPanel(state, cast.renderer, cast.media.name)
                         } else {
-                            DevicePanel(state)
+                            Header(state)
+                            Spacer(Modifier.height(16.dp))
+                            state.error?.let { ErrorBanner(it) { state.error = null } }
+                            if (live != null) {
+                                LivePanel(live)
+                            } else if (twoPanes && cast != null) {
+                                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                                    Column(Modifier.weight(1f)) { DevicePanel(state) }
+                                    Column(Modifier.weight(1f)) { CastPanel(state, cast.renderer, cast.media.name) }
+                                }
+                            } else if (cast != null) {
+                                CastPanel(state, cast.renderer, cast.media.name)
+                            } else {
+                                DevicePanel(state)
+                            }
                         }
                     }
                 }
+                platform.updater?.let { UpdatePopup(it, appName) }
             }
         }
     }
@@ -195,6 +237,7 @@ fun rememberBeamState(platform: BeamPlatform): BeamState {
 fun BeamState.handleKey(event: KeyEvent): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
     if (event.isCtrlPressed || event.isMetaPressed || event.isAltPressed) return false
+    if (settingsOpen && event.key == Key.Escape) { settingsOpen = false; return true }
     if (live?.busy == true && event.key == Key.Escape) { live.stop(); return true }
     if (cast == null || live?.tv != null) return false // in "Show on the TV" the arrows move the frame
     when (event.key) {
@@ -211,33 +254,28 @@ fun BeamState.handleKey(event: KeyEvent): Boolean {
 
 @Composable
 private fun Header(state: BeamState) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    val updateNews = state.platform.updater?.state?.collectAsState()?.value?.news
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             stringResource(Res.string.app_name),
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        state.platform.updater?.let { UpdatesButton(it) }
-        LanguageMenu(state.languageChoice, state::chooseLanguage)
-    }
-}
-
-/** The suite's language choice: Same as the system, English, हिंदी. Shared by the sender and the receiver. */
-@Composable
-fun LanguageMenu(choice: LanguageChoice, onChoose: (LanguageChoice) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        TextButton(onClick = { open = true }) { Text(stringResource(Res.string.common_language)) }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            listOf(
-                LanguageChoice.System to Res.string.common_language_system,
-                LanguageChoice.English to Res.string.common_language_english,
-                LanguageChoice.Hindi to Res.string.common_language_hindi,
-            ).forEach { (option, label) ->
-                DropdownMenuItem(
-                    text = { Text((if (option == choice) "✓  " else "     ") + stringResource(label)) },
-                    onClick = { onChoose(option); open = false },
+        Box(contentAlignment = Alignment.CenterEnd) {
+            FocusableTextButton(
+                text = stringResource(Res.string.settings_title),
+                onClick = { state.settingsOpen = true },
+            )
+            if (updateNews != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 10.dp, end = 6.dp)
+                        .size(8.dp)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape),
                 )
             }
         }
@@ -252,7 +290,7 @@ private fun ColumnScope.DevicePanel(state: BeamState) {
             val searchingLabel = stringResource(Res.string.devices_searching)
             CircularProgressIndicator(Modifier.size(18.dp).semantics { contentDescription = searchingLabel }, strokeWidth = 2.dp)
         } else {
-            TextButton(onClick = state::search) { Text(stringResource(Res.string.devices_refresh)) }
+            TextButton(onClick = state::search, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(Res.string.devices_refresh)) }
         }
     }
     Spacer(Modifier.height(8.dp))
@@ -381,7 +419,7 @@ private fun ColumnScope.CastPanel(state: BeamState, renderer: Renderer, fileName
     }
     Spacer(Modifier.height(20.dp))
     val playPause: @Composable (Modifier) -> Unit = { m ->
-        Button(onClick = state::togglePlay, modifier = m) {
+        Button(onClick = state::togglePlay, modifier = m.heightIn(min = 48.dp)) {
             Text(stringResource(if (state.playing) Res.string.common_pause else Res.string.cast_play))
         }
     }
@@ -393,9 +431,9 @@ private fun ColumnScope.CastPanel(state: BeamState, renderer: Renderer, fileName
         Spacer(Modifier.height(12.dp))
     }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-        FilledTonalButton(onClick = { state.seekBy(-10) }, modifier = Modifier.weight(1f)) { Text(stringResource(Res.string.cast_seek_back)) }
+        FilledTonalButton(onClick = { state.seekBy(-10) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(Res.string.cast_seek_back)) }
         if (!largeText) playPause(Modifier.weight(1f))
-        FilledTonalButton(onClick = { state.seekBy(10) }, modifier = Modifier.weight(1f)) { Text(stringResource(Res.string.cast_seek_forward)) }
+        FilledTonalButton(onClick = { state.seekBy(10) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(Res.string.cast_seek_forward)) }
     }
     state.volume?.let { level ->
         // The TV's own volume (RenderingControl), when it has one.
@@ -415,7 +453,7 @@ private fun ColumnScope.CastPanel(state: BeamState, renderer: Renderer, fileName
         )
     }
     Spacer(Modifier.height(12.dp))
-    OutlinedButton(onClick = state::stop, modifier = Modifier.fillMaxWidth()) { Text(stringResource(Res.string.cast_stop)) }
+    OutlinedButton(onClick = state::stop, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(Res.string.cast_stop)) }
 }
 
 @Composable
@@ -435,7 +473,7 @@ private fun ErrorBanner(error: BeamError, onClose: () -> Unit) {
     ) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(text, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
-            TextButton(onClick = onClose) { Text(stringResource(Res.string.common_close)) }
+            TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(Res.string.common_close)) }
         }
     }
 }

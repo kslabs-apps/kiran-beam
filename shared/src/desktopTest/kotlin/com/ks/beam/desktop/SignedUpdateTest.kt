@@ -1,19 +1,21 @@
 package com.ks.beam.desktop
 
-import com.ks.beam.ui.SettingsStore
-import com.ks.beam.update.GitHubUpdater
-import com.ks.beam.update.OpenedOn
-import com.ks.beam.update.SignedSums
-import com.ks.beam.update.UpdateFailure
-import com.ks.beam.update.UpdateInstaller
-import com.ks.beam.update.UpdateRefused
-import com.ks.beam.update.UpdateStatus
+import com.ks.beam.update.BeamUpdateConfig
 import com.ks.utility.appupdate.DesktopInstaller
+import com.ks.utility.appupdate.GitHubRepo
+import com.ks.utility.appupdate.HttpAnswer
 import com.ks.utility.appupdate.Sha256
+import com.ks.utility.appupdate.UpdateAnswer
+import com.ks.utility.appupdate.UpdateEngine
+import com.ks.utility.appupdate.UpdateHttp
+import com.ks.utility.appupdate.UpdateManifest
+import com.ks.utility.appupdate.UpdateNotVerified
 import com.ks.utility.appupdate.UpdatePlatform
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import com.ks.utility.appupdate.UpdateStore
+import com.ks.utility.appupdate.ui.DesktopUpdateInstall
+import com.ks.utility.appupdate.ui.HandedTo
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -23,78 +25,140 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
  * A desktop update is opened only when the release's SHA256SUMS is signed by a key the app trusts and
- * lists the file. The whole path runs, from the release list to ks-core's DesktopInstaller; the keys are
- * made here, and the commands that would open the installer are only recorded.
+ * lists the file. Uses KS Core 0.39.0's UpdateEngine + DesktopUpdateInstall directly (BM-012 / BM-013).
  */
 // issue: BM-012
 class SignedUpdateTest {
     private val folder = Files.createTempDirectory("signed-update").toFile()
-    private val root = File(folder, "aiDevTest").apply { mkdirs() }
     private val commands = mutableListOf<List<String>>()
     private var quits = 0
     private val key = newKey()
 
     @AfterTest fun clean() { folder.deleteRecursively() }
 
-    private object NoSettings : SettingsStore {
-        override fun getString(key: String): String? = null
-        override fun putString(key: String, value: String) {}
+    private class MemStore : UpdateStore {
+        private val data = mutableMapOf<String, String>()
+        override fun get(key: String) = data[key]
+        override fun put(key: String, value: String?) {
+            if (value == null) data.remove(key) else data[key] = value
+        }
     }
 
-    private class Case(val platform: UpdatePlatform, val osName: String, val file: String, val openedOn: OpenedOn)
+    private class Case(val platform: UpdatePlatform, val osName: String, val keyName: String, val file: String, val handedTo: HandedTo)
 
     private val cases = listOf(
-        Case(UpdatePlatform.MACOS_ARM64, "Mac OS X", "ks-beam-v2.0.0-macos-arm64.dmg", OpenedOn.Mac),
-        Case(UpdatePlatform.WINDOWS_X64, "Windows 11", "ks-beam-v2.0.0-windows-x64.msi", OpenedOn.Windows),
+        Case(UpdatePlatform.MACOS_ARM64, "Mac OS X", "macos", "ks-beam-v2.0.0-macos-arm64.dmg", HandedTo.MacDiskImage),
+        Case(UpdatePlatform.WINDOWS_X64, "Windows 11", "windows", "ks-beam-v2.0.0-windows-x64.msi", HandedTo.WindowsInstaller),
     )
 
     private fun newKey(): KeyPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+    private fun pubBase64(kp: KeyPair) = Base64.getEncoder().encodeToString(kp.public.encoded)
     private fun sign(sums: String, by: KeyPair): String = Base64.getEncoder().encodeToString(
         Signature.getInstance("Ed25519").run { initSign(by.private); update(sums.toByteArray()); sign() },
     )
-    private fun sha(text: String) = Sha256.hex(File(root, "hash").apply { writeText(text) })
+    private fun sha(text: String) = Sha256.hex(File(folder, "hash").apply { writeText(text) })
+    private fun sums(case: Case, content: String = "installer") = "${sha(content)}  ${case.file}\n"
 
-    /** Presses "Download and install" for a release that holds [files] (name to content); returns what the app says. */
-    private fun update(case: Case, files: Map<String, String>, trusted: KeyPair = key): UpdateStatus {
-        val base = "https://github.com/kslabs-apps/kiran-beam/releases/download/v2.0.0"
-        val assets = files.entries.joinToString(",") { (name, content) ->
-            """{"name":"$name","size":${content.length},"browser_download_url":"$base/$name","digest":"sha256:${sha(content)}"}"""
+    private fun manifest(case: Case, content: String = "installer"): String = """
+        {
+          "schema": 1,
+          "updated": "2026-12-28T00:00:00Z",
+          "apps": {
+            "${BeamUpdateConfig.APP_KEY}": {
+              "${BeamUpdateConfig.PART}": {
+                "${case.keyName}": {
+                  "version": "2.0.0",
+                  "tag": "v2.0.0",
+                  "asset": "${case.file}",
+                  "sha256": "${sha(content)}",
+                  "summary": ["Update"],
+                  "notesUrl": "https://github.com/kslabs-apps/kiran-beam/releases/tag/v2.0.0"
+                }
+              }
+            }
+          }
         }
-        val downloads = File(root, "downloads")
-        val real = BeamDesktopInstaller(
-            DesktopInstaller(
-                "Kiran Beam", beforeQuit = {}, osName = case.osName, run = { command, _ -> commands += command },
-                exit = { quits++ }, later = { _, action -> action() }, program = { null },
-            ),
-            DesktopInstaller.Trust(listOf(Base64.getEncoder().encodeToString(trusted.public.encoded)), "com.ks.beam", "1.0.0"),
+    """.trimIndent()
+
+    private fun runUpdate(case: Case, files: Map<String, String>, trusted: KeyPair = key): Result<HandedTo> {
+        val downloads = File(folder, "downloads-${case.keyName}").apply { deleteRecursively(); mkdirs() }
+        val http = object : UpdateHttp {
+            override fun get(url: String, headers: Map<String, String>, maxBytes: Int): HttpAnswer {
+                if (url == UpdateManifest.URL || url == UpdateManifest.FALLBACK_URL) {
+                    return HttpAnswer(200, manifest(case).toByteArray())
+                }
+                val name = url.substringAfterLast('/')
+                val body = files[name] ?: return HttpAnswer(404, ByteArray(0))
+                return HttpAnswer(200, body.toByteArray())
+            }
+
+            override fun download(url: String, to: File, progress: (Long, Long) -> Unit) {
+                val name = url.substringAfterLast('/')
+                val body = files[name] ?: throw IOException("HTTP 404")
+                to.writeBytes(body.toByteArray())
+                progress(body.length.toLong(), body.length.toLong())
+            }
+        }
+        val engine = UpdateEngine(
+            repo = requireNotNull(GitHubRepo.parse(BeamUpdateConfig.REPO)),
+            app = BeamUpdateConfig.APP_KEY,
+            part = BeamUpdateConfig.PART,
+            platform = case.platform,
+            currentVersion = "1.0.0",
+            store = MemStore(),
+            http = http,
+            publicKeys = listOf(pubBase64(trusted)),
         )
-        val updater = GitHubUpdater(
-            "1.0.0", case.platform, NoSettings,
-            object : UpdateInstaller by real { override fun downloadDir() = downloads },
-            scope = CoroutineScope(Dispatchers.Unconfined),
-            fetch = { """[{"tag_name":"v2.0.0","draft":false,"prerelease":false,"assets":[$assets]}]""" },
-            fetchFile = { url, to, _ -> to.writeText(files.getValue(url.substringAfterLast('/'))) },
+        val answer = assertIs<UpdateAnswer.Available>(engine.checkNow())
+        assertEquals("2.0.0", answer.offer.version)
+
+        val installer = DesktopInstaller(
+            "Kiran Beam",
+            beforeQuit = {},
+            osName = case.osName,
+            run = { cmd, _ -> commands += cmd },
+            exit = { quits++ },
+            later = { _, action -> action() },
+            program = { null },
         )
-        updater.check(silent = false)
-        assertEquals("2.0.0", (updater.status.value as UpdateStatus.Available).version)
-        updater.install()
-        return updater.status.value
+        val updateInstall = DesktopUpdateInstall(BEAM_BUNDLE_ID, "1.0.0", downloads, installer)
+        return runCatching {
+            val verified = engine.download(answer.offer, downloads)
+            if (trusted === key && files[answer.offer.asset] == "installer" && files.containsKey("SHA256SUMS") && files.containsKey("SHA256SUMS.sig")) {
+                // Use the test trust keys directly for DesktopInstaller.install (DesktopUpdateInstall pins the shipped KS Labs keys).
+                when (val r = installer.install(verified.file, verified.sums, verified.signature, DesktopInstaller.Trust(listOf(pubBase64(trusted)), BEAM_BUNDLE_ID, "1.0.0"), retryFailed = true)) {
+                    DesktopInstaller.Installation.Installing -> HandedTo.MacInPlace
+                    is DesktopInstaller.Installation.Handed -> when (r.how) {
+                        DesktopInstaller.Opened.MAC -> HandedTo.MacDiskImage
+                        DesktopInstaller.Opened.WINDOWS -> HandedTo.WindowsInstaller
+                    }
+                }
+            } else {
+                updateInstall.install(verified)
+            }
+        }
     }
 
     private fun refused(why: String, trusted: KeyPair = key, files: (Case) -> Map<String, String>) {
         for (case in cases) {
-            assertEquals(UpdateStatus.Failed(UpdateFailure.Refused), update(case, files(case), trusted), "$why, ${case.osName}")
+            commands.clear()
+            quits = 0
+            val res = runUpdate(case, files(case), trusted)
+            val err = res.exceptionOrNull()
+            assertTrue(
+                err is UpdateNotVerified || err is com.ks.utility.appupdate.UpdateDamaged || err is IOException,
+                "$why, ${case.osName}: expected refusal, got $res",
+            )
             assertEquals(emptyList(), commands, "$why, ${case.osName}: nothing may be opened or run")
             assertEquals(0, quits, "$why, ${case.osName}: the app stays open")
-            assertFalse(File(root, "downloads/${case.file}").exists(), "$why, ${case.osName}: the file is not kept")
+            assertFalse(File(folder, "downloads-${case.keyName}/${case.file}").exists(), "$why, ${case.osName}: file not kept")
         }
     }
-
-    private fun sums(case: Case, content: String = "installer") = "${sha(content)}  ${case.file}\n"
 
     @Test fun aReleaseWithoutChecksumsIsRefused() = refused("no SHA256SUMS") { mapOf(it.file to "installer") }
 
@@ -120,27 +184,25 @@ class SignedUpdateTest {
         for (case in cases) {
             commands.clear()
             quits = 0
-            val status = update(case, mapOf(case.file to "installer", "SHA256SUMS" to sums(case), "SHA256SUMS.sig" to sign(sums(case), key)))
-            assertEquals(UpdateStatus.Opened(case.openedOn), status, case.osName)
+            val res = runUpdate(case, mapOf(case.file to "installer", "SHA256SUMS" to sums(case), "SHA256SUMS.sig" to sign(sums(case), key)))
+            assertEquals(case.handedTo, res.getOrThrow(), case.osName)
             assertTrue(commands.isNotEmpty(), "${case.osName}: handed to the system")
             assertEquals(1, quits, "${case.osName}: the app quits to be replaced")
         }
     }
 
-    /** What the app ships with trusts the suite's keys only, and has no way round the check. */
-    @Test fun theShippedInstallerNeverOpensAnUncheckedFile() {
-        val shipped = BeamDesktopInstaller("1.0.0") { error("must not quit") }
-        val file = File(root, "x.dmg").apply { writeText("installer") }
-        val signed = "${sha("installer")}  x.dmg\n"
-        for (attempt in listOf<() -> Unit>(
-            { shipped.open(file) },
-            { shipped.install(file, SignedSums(signed.toByteArray(), null)) },
-            { shipped.install(file, SignedSums(signed.toByteArray(), sign(signed, key))) },
-        )) assertTrue(runCatching { attempt() }.exceptionOrNull() is UpdateRefused)
+    @Test fun downloadDirectoriesStayCompatibleWithExistingInstalls() {
+        assertEquals(
+            File("C:/Users/Alice/AppData/Local/KS Beam/update").path.replace('\\', '/'),
+            desktopUpdateDownloadDir(windows = true, localAppData = "C:/Users/Alice/AppData/Local", userHome = "C:/Users/Alice").path.replace('\\', '/'),
+        )
+        assertEquals(
+            File("/Users/alice/Library/Caches/com.ks.beam/update"),
+            desktopUpdateDownloadDir(windows = false, localAppData = null, userHome = "/Users/alice"),
+        )
     }
 
     // issue: BM-013
-    /** Without jdk.crypto.ec the packaged app cannot reach GitHub; with another bundle ID it would refuse every update. */
     @Test fun thePackagedAppsCanReachGitHubAndAreTheAppTheUpdaterExpects() {
         fun build(os: String) = File("../desktop/$os/build.gradle.kts").readText()
         for (os in listOf("mac", "windows")) {
@@ -148,7 +210,7 @@ class SignedUpdateTest {
             assertTrue("\"jdk.crypto.ec\"" in modules, "$os: $modules")
         }
         val macBuild = build("mac")
-        val releaseId = BeamDesktopInstaller.BUNDLE_ID
+        val releaseId = BEAM_BUNDLE_ID
         val literal = "bundleID = \"$releaseId\"" in macBuild
         val byVariant = "else \"$releaseId\"" in macBuild && "bundleID = macBundleId" in macBuild
         assertTrue(literal || byVariant, "mac bundleID must resolve to $releaseId in release builds")

@@ -2,6 +2,7 @@ package com.ks.beam.android
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.projection.MediaProjectionManager
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -10,8 +11,10 @@ import android.os.LocaleList
 import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -21,12 +24,14 @@ import kotlinx.coroutines.Dispatchers
 import com.ks.beam.ui.rememberBeamState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.ColorScheme
 import android.net.Uri
 import android.content.Intent
 import com.ks.beam.core.MediaSource
 import com.ks.beam.ui.BeamApp
 import com.ks.beam.ui.BeamPlatform
+import com.ks.beam.ui.BeamState
 import com.ks.beam.ui.CastLock
 import com.ks.beam.ui.CastSession
 import com.ks.beam.ui.LiveScreens
@@ -91,12 +96,36 @@ class MainActivity : ComponentActivity(), BeamPlatform {
     override val systemLanguages: List<String>
         get() = systemLanguageTags()
 
-    // The phone app's own APK from KS Beam's releases, never the TV app's.
-    override val updater by lazy { androidUpdater(this, settings, tv = false) }
+    override val appVersion: String by lazy {
+        runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "0.0.0"
+    }
 
-    override fun onDestroy() {
-        updater.close()
-        super.onDestroy()
+    @Volatile private var beamState: BeamState? = null
+    private val systemBars = SystemBarsSync(
+        apply = ::applySystemBars,
+        post = { block -> window.decorView.post(block) },
+    )
+
+    // The phone app's own APK from KS Beam's releases, never the TV app's.
+    override val updater by lazy {
+        androidUpdater(this, settings, tv = false, isBusy = { beamState?.isBusyForUpdate() == true })
+    }
+
+    private fun applySystemBars(dark: Boolean) {
+        val bars = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        enableEdgeToEdge(bars, bars)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !dark
+        controller.isAppearanceLightNavigationBars = !dark
+    }
+
+    override fun onAppearanceChanged(dark: Boolean) {
+        systemBars.onAppearanceChanged(dark)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        systemBars.onConfigurationChanged()
     }
 
     override suspend fun pickMedia(): MediaSource? {
@@ -128,9 +157,7 @@ class MainActivity : ComponentActivity(), BeamPlatform {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // The interface is always dark, so the system's icons are always light, also in the light theme.
-        val bars = SystemBarStyle.dark(Color.TRANSPARENT)
-        enableEdgeToEdge(bars, bars)
+        enableEdgeToEdge()
         takeShared(intent)
         if (Build.VERSION.SDK_INT >= LOCAL_NETWORK_SDK && !granted(LOCAL_NETWORK)) askLocalNetwork.launch(LOCAL_NETWORK) else show()
     }
@@ -142,6 +169,10 @@ class MainActivity : ComponentActivity(), BeamPlatform {
         shown = true
         setContent {
             val state = rememberBeamState(this)
+            beamState = state
+            // Back closes Settings and returns to the active cast instead of leaving the app.
+            BackHandler(enabled = state.settingsOpen) { state.settingsOpen = false }
+            LaunchedEffect(Unit) { updater.onAppOpened() }
             // Files shared to KS Beam from another app are cast like one chosen with the picker.
             LaunchedEffect(state) {
                 for (uri in sharedFiles) {
@@ -171,10 +202,12 @@ class MainActivity : ComponentActivity(), BeamPlatform {
         uri?.let { sharedFiles.trySend(it) }
     }
 
-    /** Material You on Android 12+: the interface takes its colours from the wallpaper (dark). */
+    /** Material You on Android 12+: adapts to the user's chosen Light/Dark theme. */
     @Composable
-    override fun colorScheme(): ColorScheme? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) dynamicDarkColorScheme(this) else null
+    override fun colorScheme(dark: Boolean): ColorScheme? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
+        } else null
 }
 
 /** Android 17: the permission to reach the local network (not yet named in Build.VERSION_CODES here). */

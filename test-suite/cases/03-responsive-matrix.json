@@ -1,0 +1,14 @@
+{
+  "id": "03-responsive-matrix",
+  "title": "Permanent responsive UI matrix across phones, Pixel 11, Lenovo Idea Tab Pro, and 43\"+ Google TV (EN/HI, 1.0/1.3 font scale)",
+  "devices": ["android", "google-tv"],
+  "run": "test-suite/run-responsive-matrix.sh",
+  "expect": [
+    "No clipped or off-screen buttons, no button under system bars, no overlapping clickable controls, and every clickable target >= 48 dp",
+    "Emulator wm size, wm density, font_scale, and user_rotation are reset on exit, and DEV APKs are uninstalled after the run"
+  ],
+  "seconds": 900,
+  "level": "core",
+  "paths": [],
+  "from": "Kiran Beam 1.9.1 responsive UI matrix (2026-12-28)"
+}
