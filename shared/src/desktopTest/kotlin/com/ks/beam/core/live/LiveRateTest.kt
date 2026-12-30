@@ -75,6 +75,22 @@ class LiveRateTest {
         assertTrue(changes.map { it.second }.fold(low to true) { (was, ok), r -> r to (ok && r - was <= 1_000_000) }.second)
     }
 
+    @Test fun `short Wi-Fi jitter of 30 to 60 ms keeps the rate`() {
+        feed(10) { 30 }
+        // Alternate 30-60 ms jitter spikes on top of a 30 ms baseline; must never trigger a cut.
+        val jitter = longArrayOf(30, 45, 60, 35, 55, 40)
+        repeat(60) { burst ->
+            repeat(6) { k ->
+                now += 33
+                val spike = jitter[(burst + k) % jitter.size]
+                note(rate.seen(now - (30 + spike), now))
+            }
+            feed(1) { 30 }
+        }
+        assertTrue(changes.isEmpty(), "$changes")
+        assertEquals(8_000_000, rate.bitsPerSecond)
+    }
+
     @Test fun `a slow TV on good Wi-Fi keeps the rate`() {
         feed(120) { 220 } // steady: the TV is slow, the link is not
         assertTrue(changes.isEmpty(), "$changes")

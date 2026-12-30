@@ -89,7 +89,7 @@ class LiveRate(private val ceiling: Int, floor: Int = FLOOR) {
     companion object {
         const val FLOOR = 2_000_000
         private const val STEP = 1_000_000
-        private const val LATE_MS = 150L
+        private const val LATE_MS = 80L
         private const val MAX_BEST_MS = 250L
         private const val BEST_MS = 15_000L // two such spans are remembered
         private const val LATE_FOR_MS = 200L
