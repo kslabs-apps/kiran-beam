@@ -2,6 +2,11 @@
 
 All notable changes to Kiran Beam are documented in this file.
 
+## [1.10.0] - 2026-12-30
+
+### Improved
+- **Smoother casting on weak Wi-Fi:** the picture adjusts its quality automatically when the Wi-Fi slows down, instead of freezing or dropping frames, and climbs back smoothly when the connection clears up.
+
 ## [1.9.1] - 2026-12-28
 
 ### Changed
