@@ -93,6 +93,7 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
     VTCompressionSessionRef _encoder;
     uint64_t _encoderGen;
     size_t _width, _height;
+    int32_t _bitsPerSecond; // what the next encoder starts with: the last rate the running one took
     CVPixelBufferRef _last;
     int64_t _lastPts;
     int _inEncoder, _failures;
@@ -113,6 +114,7 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
     s->_frame = frame;
     s->_end = end;
     s->_wantKey = YES;
+    s->_bitsPerSecond = kBitsPerSecond;
     s->_bytes = [NSMutableData new];
     s->_queue = dispatch_queue_create("com.ks.beam.live",
         dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL, QOS_CLASS_USER_INTERACTIVE, 0));
@@ -388,6 +390,19 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
     });
 }
 
+/// Changes the running encoder: no new one, no keyframe. One that refuses keeps its rate.
+- (void)setBitrate:(int32_t)bitsPerSecond {
+    dispatch_async(_queue, ^{
+        if (self->_over || bitsPerSecond <= 0) return;
+        if (self->_encoder) {
+            OSStatus s = VTSessionSetProperty(self->_encoder, kVTCompressionPropertyKey_AverageBitRate,
+                                              (__bridge CFNumberRef)@(bitsPerSecond));
+            if (s != noErr) { NSLog(@"Kiran Beam: encoder rate %d: %d", bitsPerSecond, (int)s); return; }
+        }
+        self->_bitsPerSecond = bitsPerSecond;
+    });
+}
+
 - (void)take:(CVPixelBufferRef)picture ptsUs:(int64_t)ptsUs {
     if (_over) return;
     CVPixelBufferRetain(picture);
@@ -420,7 +435,7 @@ static NSMutableDictionary<NSNumber *, KsSession *> *sessions;
         (id)kVTCompressionPropertyKey_RealTime: @YES,
         (id)kVTCompressionPropertyKey_AllowFrameReordering: @NO,
         (id)kVTCompressionPropertyKey_ProfileLevel: (id)kVTProfileLevel_H264_High_AutoLevel,
-        (id)kVTCompressionPropertyKey_AverageBitRate: @(kBitsPerSecond),
+        (id)kVTCompressionPropertyKey_AverageBitRate: @(_bitsPerSecond),
         (id)kVTCompressionPropertyKey_ExpectedFrameRate: @(kFramesPerSecond),
         (id)kVTCompressionPropertyKey_MaxKeyFrameInterval: @(INT32_MAX), // only when asked for
         (id)kVTCompressionPropertyKey_ReferenceBufferCount: @1, // a TV that holds as many pictures as it may, holds one
@@ -576,6 +591,7 @@ KS_API void ks_live_start(int64_t session, int32_t what, int64_t target, double 
     [KsSession startWithNumber:session what:what target:target area:CGRectMake(x, y, width, height) format:format frame:frame end:end];
 }
 KS_API void ks_live_keyframe(int64_t session) { [[KsSession numbered:session] requestKeyframe]; }
+KS_API void ks_live_bitrate(int64_t session, int32_t bitsPerSecond) { [[KsSession numbered:session] setBitrate:bitsPerSecond]; }
 KS_API void ks_live_move(int64_t session, double x, double y, double width, double height) {
     [[KsSession numbered:session] move:CGRectMake(x, y, width, height)];
 }

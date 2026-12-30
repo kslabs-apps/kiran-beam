@@ -43,6 +43,9 @@ enum class LiveResult {
 interface LiveRoute : LiveSink, AutoCloseable {
     /** Called on a network thread. */
     var needKeyframe: () -> Unit
+
+    /** A route that can tell how the connection is doing moves the rate between 2 Mbit/s and [top] through [set]. */
+    fun pace(top: Int, set: (Int) -> Unit) {}
 }
 
 /**
@@ -75,6 +78,10 @@ class QuickSender(
     /** When each frame was sent that the TV has not seen yet. */
     private val onTheWay = ArrayDeque<Long>()
 
+    private var rate: LiveRate? = null
+    private val rateLock = ReentrantLock()
+    @Volatile private var setRate: (Int) -> Unit = {}
+
     @Volatile private var socket: Socket? = null
     @Volatile private var accepted = false
 
@@ -84,6 +91,20 @@ class QuickSender(
     private val thread = Thread(::run, "ks-beam-live-send").apply { isDaemon = true }
 
     fun start() = thread.start()
+
+    override fun pace(top: Int, set: (Int) -> Unit) = lock.withLock {
+        setRate = set
+        rate = if (top > 0) LiveRate(top) else null
+    }
+
+    /** Calls [setRate] outside [lock] in order so an older step up cannot overwrite a newer cut. */
+    private fun applyRate(changed: Int?) {
+        if (changed == null) return
+        rateLock.withLock {
+            val (latest, callback) = lock.withLock { rate?.bitsPerSecond to setRate }
+            if (latest != null) callback(latest)
+        }
+    }
 
     override fun format(f: LiveFormat) = lock.withLock {
         format = f
@@ -175,6 +196,7 @@ class QuickSender(
         lock.withLock {
             waiting.restart()
             onTheWay.clear()
+            rate?.restart()
             fromTv = null
             lost = false
             askedAt = 0
@@ -193,11 +215,13 @@ class QuickSender(
         while (true) {
             var ask = false
             var frame: LiveFrame? = null
+            var slower: Int? = null
             lock.withLock {
                 val end = wanted
                 if (end == null && fromTv == null && !lost) {
                     val now = System.nanoTime()
                     val oldest = onTheWay.firstOrNull()
+                    if (oldest != null) slower = rate?.waiting(oldest / 1_000_000, now / 1_000_000)
                     val busy = oldest != null && (now - oldest > limits.waitingMs * 1_000_000 || onTheWay.size >= MAX_ON_THE_WAY)
                     if (!busy) frame = waiting.poll(now)
                     if (frame != null) onTheWay.addLast(now)
@@ -210,6 +234,7 @@ class QuickSender(
                     }
                 }
             }
+            applyRate(slower)
             lock.withLock { fromTv }?.let { return it }
             if (lock.withLock { lost }) return null
             lock.withLock { wanted }?.let {
@@ -239,7 +264,11 @@ class QuickSender(
                 when (LiveWire.read(input, open, LiveWire.MAX_SMALL)[0].toInt()) {
                     LiveWire.KEYFRAME -> lock.withLock { waiting.restart(); askedAt = 0; changed.signalAll() }
                     LiveWire.STOP -> stop = LiveResult.StoppedOnTv
-                    LiveWire.SEEN -> lock.withLock { onTheWay.removeFirstOrNull(); changed.signalAll() }
+                    LiveWire.SEEN -> applyRate(lock.withLock {
+                        val sent = onTheWay.removeFirstOrNull()
+                        changed.signalAll()
+                        sent?.let { rate?.seen(it / 1_000_000, System.nanoTime() / 1_000_000) }
+                    })
                     LiveWire.ALIVE -> {}
                     else -> throw LiveBrokenException("unknown message")
                 }

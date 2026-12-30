@@ -18,6 +18,7 @@
 #include <winrt/Windows.Graphics.DirectX.h>
 #include <winrt/Windows.Security.Authorization.AppCapabilityAccess.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
@@ -87,7 +88,7 @@ struct Encoded { std::vector<uint8_t> bytes; int64_t ptsUs; bool key; };
 /// Media Foundation's encoder: the graphics chip's when there is one, else Windows' own in software.
 class Encoder {
 public:
-    static std::unique_ptr<Encoder> open(ID3D11Device *device, IMFDXGIDeviceManager *manager, SIZE size) {
+    static std::unique_ptr<Encoder> open(ID3D11Device *device, IMFDXGIDeviceManager *manager, SIZE size, UINT32 bitsPerSecond) {
         for (bool hardware : { true, false }) {
             IMFActivate **found = nullptr;
             UINT32 count = 0;
@@ -98,6 +99,7 @@ public:
             for (UINT32 i = 0; i < count; i++) {
                 if (!made) try {
                     auto e = std::unique_ptr<Encoder>(new Encoder());
+                    e->rate = e->asked = bitsPerSecond;
                     e->prepare(found[i], device, manager, size, hardware);
                     made = std::move(e);
                 } catch (...) {} // the next one, at last the software encoder
@@ -156,6 +158,21 @@ public:
         for (pump(out); out.empty() && waiting > 0 && nowUs() < until; pump(out)) Sleep(1);
     }
 
+    /// Changes the running encoder: no new one, no keyframe. One that refuses keeps its rate.
+    void bitRate(UINT32 bitsPerSecond) {
+        if (bitsPerSecond == asked) return;
+        asked = bitsPerSecond;
+        // The peak is never under the mean: up, the peak first; down, the mean first.
+        bool up = bitsPerSecond > rate;
+        if (up) set(CODECAPI_AVEncCommonMaxBitRate, bitsPerSecond * 2);
+        if (set(CODECAPI_AVEncCommonMeanBitRate, bitsPerSecond)) {
+            if (!up) set(CODECAPI_AVEncCommonMaxBitRate, bitsPerSecond * 2);
+            rate = bitsPerSecond;
+        } else if (up) {
+            set(CODECAPI_AVEncCommonMaxBitRate, rate * 2);
+        }
+    }
+
     const bool &onChip = hardware;
 
 private:
@@ -181,8 +198,8 @@ private:
         }
         mft.try_as(codec);
         set(CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_PeakConstrainedVBR);
-        set(CODECAPI_AVEncCommonMeanBitRate, kBitsPerSecond);
-        set(CODECAPI_AVEncCommonMaxBitRate, kBitsPerSecond * 2);
+        set(CODECAPI_AVEncCommonMeanBitRate, rate);
+        set(CODECAPI_AVEncCommonMaxBitRate, rate * 2);
         set(CODECAPI_AVEncMPVDefaultBPictureCount, 0);
         set(CODECAPI_AVEncMPVGOPSize, 0x7fffffff / 1000); // a whole picture only when asked for
         lowLatency();
@@ -191,7 +208,7 @@ private:
         check_hresult(MFCreateMediaType(out.put()));
         common(out.get());
         check_hresult(out->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264));
-        check_hresult(out->SetUINT32(MF_MT_AVG_BITRATE, kBitsPerSecond));
+        check_hresult(out->SetUINT32(MF_MT_AVG_BITRATE, rate));
         check_hresult(out->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High));
         if (FAILED(mft->SetOutputType(0, out.get(), 0))) {
             check_hresult(out->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main));
@@ -219,12 +236,12 @@ private:
         check_hresult(t->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709));
     }
 
-    void set(const GUID &what, UINT32 value) {
-        if (!codec) return;
+    bool set(const GUID &what, UINT32 value) {
+        if (!codec) return false;
         VARIANT v = {};
         v.vt = VT_UI4;
         v.ulVal = value;
-        codec->SetValue(&what, &v);
+        return SUCCEEDED(codec->SetValue(&what, &v));
     }
     void lowLatency() {
         if (!codec) return;
@@ -329,6 +346,7 @@ private:
     com_ptr<ID3D11Texture2D> staging;
     SIZE size = {};
     bool hardware = false;
+    UINT32 rate = kBitsPerSecond, asked = kBitsPerSecond;
     int wants = 0, waiting = 0;
 };
 
@@ -397,6 +415,7 @@ public:
     }
 
     void keyframe() { std::lock_guard l(lock); wantKey = true; wake.notify_all(); }
+    void bitrate(UINT32 bitsPerSecond) { wantRate = bitsPerSecond; }
     void move(KsArea a) { std::lock_guard l(lock); area = a; moved = true; wake.notify_all(); }
     void finish(KsEnd why) {
         std::lock_guard l(lock);
@@ -520,6 +539,7 @@ private:
             }
             last = nowUs();
             std::vector<Encoded> out;
+            encoder->bitRate(wantRate);
             if (!encoder->put(nv12[at].get(), last, key, out)) { encoder = nullptr; keyframe(); continue; } // it hangs: a new one
             encoder->drain(out, 40);
             for (auto &e : out) send(e);
@@ -539,7 +559,7 @@ private:
         sps.clear();
         pps.clear();
         told = false;
-        encoder = Encoder::open(device.get(), manager.get(), s);
+        encoder = Encoder::open(device.get(), manager.get(), s, wantRate);
         if (!encoder) winrt::throw_hresult(E_FAIL);
         for (auto &t : nv12) {
             D3D11_TEXTURE2D_DESC d = { (UINT)s.cx, (UINT)s.cy, 1, 1, DXGI_FORMAT_NV12, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET };
@@ -675,6 +695,7 @@ private:
     SIZE size = {};
     std::vector<uint8_t> sps, pps;
     bool told = false;
+    std::atomic<UINT32> wantRate = kBitsPerSecond;
 };
 
 static std::mutex sessionsLock;
@@ -777,5 +798,6 @@ KS_API void ks_live_start(int64_t number, int32_t what, int64_t target, double x
     }).detach();
 }
 KS_API void ks_live_keyframe(int64_t n) { if (auto s = numbered(n)) s->keyframe(); }
+KS_API void ks_live_bitrate(int64_t n, int32_t bitsPerSecond) { if (auto s = numbered(n); s && bitsPerSecond > 0) s->bitrate((UINT32)bitsPerSecond); }
 KS_API void ks_live_move(int64_t n, double x, double y, double width, double height) { if (auto s = numbered(n)) s->move({ x, y, width, height }); }
 KS_API void ks_live_stop(int64_t n) { if (auto s = numbered(n)) s->finish(KsEndStopped); }
