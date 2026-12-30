@@ -79,6 +79,7 @@ class QuickSender(
     private val onTheWay = ArrayDeque<Long>()
 
     private var rate: LiveRate? = null
+    private val rateLock = ReentrantLock()
     @Volatile private var setRate: (Int) -> Unit = {}
 
     @Volatile private var socket: Socket? = null
@@ -94,6 +95,15 @@ class QuickSender(
     override fun pace(top: Int, set: (Int) -> Unit) = lock.withLock {
         setRate = set
         rate = if (top > 0) LiveRate(top) else null
+    }
+
+    /** Calls [setRate] outside [lock] in order so an older step up cannot overwrite a newer cut. */
+    private fun applyRate(changed: Int?) {
+        if (changed == null) return
+        rateLock.withLock {
+            val (latest, callback) = lock.withLock { rate?.bitsPerSecond to setRate }
+            if (latest != null) callback(latest)
+        }
     }
 
     override fun format(f: LiveFormat) = lock.withLock {
@@ -224,7 +234,7 @@ class QuickSender(
                     }
                 }
             }
-            slower?.let(setRate)
+            applyRate(slower)
             lock.withLock { fromTv }?.let { return it }
             if (lock.withLock { lost }) return null
             lock.withLock { wanted }?.let {
@@ -254,11 +264,11 @@ class QuickSender(
                 when (LiveWire.read(input, open, LiveWire.MAX_SMALL)[0].toInt()) {
                     LiveWire.KEYFRAME -> lock.withLock { waiting.restart(); askedAt = 0; changed.signalAll() }
                     LiveWire.STOP -> stop = LiveResult.StoppedOnTv
-                    LiveWire.SEEN -> lock.withLock {
+                    LiveWire.SEEN -> applyRate(lock.withLock {
                         val sent = onTheWay.removeFirstOrNull()
                         changed.signalAll()
                         sent?.let { rate?.seen(it / 1_000_000, System.nanoTime() / 1_000_000) }
-                    }?.let(setRate)
+                    })
                     LiveWire.ALIVE -> {}
                     else -> throw LiveBrokenException("unknown message")
                 }
