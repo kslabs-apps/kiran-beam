@@ -126,6 +126,7 @@ internal class PhoneCapture(private val context: Context, private val projection
     private var codec: MediaCodec? = null
     private var surface: Surface? = null
     private var size: Pair<Int, Int>? = null
+    private var bitRate = BIT_RATE // the last rate the running encoder took; a new one starts with it
     private var over = false
 
     private val ends = object : MediaProjection.Callback() {
@@ -183,7 +184,7 @@ internal class PhoneCapture(private val context: Context, private val projection
     private fun encoder(size: Pair<Int, Int>): MediaCodec {
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, size.first, size.second).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
             setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10) // the TV asks for one when it needs it
             setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 200_000) // a still screen: the last picture arrives in full
@@ -233,6 +234,15 @@ internal class PhoneCapture(private val context: Context, private val projection
 
     override fun requestKeyframe() {
         handler.post { runCatching { codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) } }
+    }
+    override val topBitRate = BIT_RATE
+    override fun setBitRate(bitsPerSecond: Int) {
+        handler.post {
+            if (over) return@post
+            runCatching { codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitsPerSecond) }) }
+                .onSuccess { bitRate = bitsPerSecond }
+                .onFailure { Log.w(TAG, "the encoder kept its rate", it) }
+        }
     }
     override fun move(area: LiveArea) {}
     override fun close() { handler.post { end(LiveEnd.Stopped) } }

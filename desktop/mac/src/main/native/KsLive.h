@@ -28,6 +28,7 @@ typedef void (*KsEndCallback)(int64_t session, int32_t reason);
 /// A picture from the capture (or a test); encoded in order.
 - (void)push:(CVPixelBufferRef)picture ptsUs:(int64_t)ptsUs;
 - (void)requestKeyframe;
+- (void)setBitrate:(int32_t)bitsPerSecond;
 - (void)move:(CGRect)area;
 - (void)finish:(KsEnd)reason;
 @end

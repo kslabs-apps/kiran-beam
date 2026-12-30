@@ -84,6 +84,8 @@ object LiveSessions {
     const val PART = 1
     const val WHOLE = 2
     const val SECOND_SCREEN = 3
+    /** What both native encoders start with (`kBitsPerSecond`). */
+    const val TOP_BIT_RATE = 8_000_000
 
     private val sinks = ConcurrentHashMap<Long, LiveSink>()
     private val numbers = AtomicLong()
@@ -130,6 +132,8 @@ object LiveSessions {
         override fun requestKeyframe() = lib.ks_live_keyframe(number)
         override fun move(area: LiveArea) = lib.ks_live_move(number, area.x, area.y, area.width, area.height)
         override fun close() = lib.ks_live_stop(number)
+        override val topBitRate = TOP_BIT_RATE
+        override fun setBitRate(bitsPerSecond: Int) = lib.ks_live_bitrate(number, bitsPerSecond)
     }
 }
 
@@ -147,6 +151,7 @@ interface KsLive : Library {
         format: Format, frame: Frame, end: End,
     )
     fun ks_live_keyframe(session: Long)
+    fun ks_live_bitrate(session: Long, bitsPerSecond: Int)
     fun ks_live_move(session: Long, x: Double, y: Double, width: Double, height: Double)
     fun ks_live_stop(session: Long)
     fun ks_live_display_size(display: Long, out: DoubleArray): Int

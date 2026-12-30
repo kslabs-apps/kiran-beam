@@ -6,5 +6,12 @@ sealed interface LiveWhat { data class Window(val id: Long) : LiveWhat; data cla
 data class LiveFormat(val width: Int, val height: Int, val sps: ByteArray, val pps: ByteArray)
 interface LiveSink { fun format(f: LiveFormat); fun frame(annexB: ByteArray, ptsUs: Long, key: Boolean); fun ended(reason: LiveEnd) }
 enum class LiveEnd { Stopped, WindowClosed, NoPermission, Failed }
-interface LiveCapture : AutoCloseable { fun requestKeyframe(); fun move(area: LiveArea) }
+interface LiveCapture : AutoCloseable {
+    fun requestKeyframe()
+    fun move(area: LiveArea)
+    /** The most the encoder sends, in bits per second; 0 when its rate cannot be changed. */
+    val topBitRate: Int get() = 0
+    /** Changes the running encoder; one that refuses keeps its rate. Any thread. */
+    fun setBitRate(bitsPerSecond: Int) {}
+}
 interface ScreenSource { fun permitted(): Boolean; fun askPermission(); fun canAddScreen(): Boolean; fun windows(): List<LiveWindow>; fun displays(): List<Long>; fun start(what: LiveWhat, sink: LiveSink): LiveCapture }

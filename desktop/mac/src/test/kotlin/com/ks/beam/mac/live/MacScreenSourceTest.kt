@@ -128,6 +128,33 @@ class MacScreenSourceTest {
         assertTrue(out >= 228, "only $out of 240 pictures came out")
     }
 
+    @Test fun theRateOfTheRunningEncoderChangesWithoutANewStart() {
+        if (!mac) return
+        val r = Recorder()
+        val s = start(r)
+        fun twoSeconds(from: Int): Double {
+            val began = System.nanoTime()
+            val first = r.frames.size
+            repeat(120) { i ->
+                val due = began + i * 1_000_000_000L / 60
+                while (System.nanoTime() < due) Thread.sleep(1)
+                test.ks_test_push(s.number, 1920, 1080, -1 - from - i, nowUs())
+            }
+            Thread.sleep(200)
+            return r.frames.drop(first).filter { !it.key }.sumOf { it.bytes.size } * 8 / 2e6
+        }
+        val at8 = twoSeconds(0)
+        s.setBitRate(2_000_000)
+        twoSeconds(120) // the encoder's own control needs a moment
+        val at2 = twoSeconds(240)
+        println("noise: ${"%.1f".format(at8)} Mbit/s, after the change ${"%.1f".format(at2)} Mbit/s")
+        assertTrue(at2 < at8 * 0.6, "$at8 then $at2")
+        assertEquals(1, r.formats.size)
+        assertEquals(1, r.frames.count { it.key })
+        s.close()
+        assertTrue(r.awaitEnd())
+    }
+
     @Test fun staysNearTheBitRateWithTheHardestPicture() {
         if (!mac) return
         val (_, rate) = fourSeconds("noise") { -1 - it }

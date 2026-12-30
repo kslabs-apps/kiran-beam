@@ -147,6 +147,7 @@ class LiveCast(
             if (latest != null && latest != startWhat.area) running.move(latest)
         }
         to.needKeyframe = running::requestKeyframe
+        to.pace(running.topBitRate, running::setBitRate)
         if (over.get()) running.close()
     }
 
