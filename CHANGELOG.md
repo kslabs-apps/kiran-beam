@@ -2,6 +2,14 @@
 
 All notable changes to Kiran Beam are documented in this file.
 
+## [1.11.0] - 2026-12-31
+
+### Improved
+- **Crisp vector icons:** refreshed icons across Cast, Mirror, Playback, and Settings controls so they stay sharp at every screen size and zoom level.
+- **Lower idle CPU and Wi-Fi use on Windows:** while mirroring a still screen, Kiran Beam skips duplicate frames and checks less often when nothing has changed.
+- **Lower Google TV latency:** asks the TV's video decoder to run at its fastest live rate for more responsive mirroring, and safely falls back to the standard setting on older TVs that do not support it.
+- **Gentler background device discovery:** spaces out network searches (`2s` → `5s` → `15s`) and stops active polling when devices are already found or the app is in the background.
+
 ## [1.10.0] - 2026-12-31
 
 ### Improved
