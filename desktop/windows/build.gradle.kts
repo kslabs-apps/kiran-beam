@@ -40,7 +40,7 @@ val liveLibrary by tasks.registering(LiveLibraryTask::class) {
 abstract class SyncWindowsLibraryTask @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val crateDir: DirectoryProperty
     @get:Input abstract val onWindows: Property<Boolean>
-    @get:OutputDirectory abstract val targetDir: DirectoryProperty
+    @get:Internal abstract val targetDir: DirectoryProperty
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
 
     @TaskAction fun build() {
@@ -62,8 +62,9 @@ val syncWindowsLibrary by tasks.registering(SyncWindowsLibraryTask::class) {
     description = "Builds ks_sync.dll (J-PAKE pairing) for Windows x64."
     crateDir.set(rootProject.layout.projectDirectory.dir("ks-utility/rust/ks-sync"))
     onWindows.set(System.getProperty("os.name").startsWith("Windows"))
-    targetDir.set(layout.buildDirectory.dir("ks-sync-target"))
+    targetDir.set(rootProject.layout.buildDirectory.dir("cargo/ks-sync"))
     outputDir.set(layout.buildDirectory.dir("sync/app"))
+    mustRunAfter(":shared:syncHostLibrary")
 }
 val appNativeResources by tasks.registering(Sync::class) {
     from(liveLibrary)
