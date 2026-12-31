@@ -52,7 +52,7 @@ val liveLibrary by tasks.registering(LiveLibraryTask::class) {
 abstract class SyncMacLibraryTask @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val crateDir: DirectoryProperty
     @get:Input abstract val appleSilicon: Property<Boolean>
-    @get:OutputDirectory abstract val targetDir: DirectoryProperty
+    @get:Internal abstract val targetDir: DirectoryProperty
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
 
     @TaskAction fun build() {
@@ -73,8 +73,9 @@ val syncMacLibrary by tasks.registering(SyncMacLibraryTask::class) {
     description = "Builds libks_sync.dylib (J-PAKE pairing) for macOS arm64."
     crateDir.set(rootProject.layout.projectDirectory.dir("ks-utility/rust/ks-sync"))
     appleSilicon.set(onAppleSilicon)
-    targetDir.set(layout.buildDirectory.dir("ks-sync-target"))
+    targetDir.set(rootProject.layout.buildDirectory.dir("cargo/ks-sync"))
     outputDir.set(layout.buildDirectory.dir("sync/app"))
+    mustRunAfter(":shared:syncHostLibrary")
 }
 val appNativeResources by tasks.registering(Sync::class) {
     from(liveLibrary)
@@ -219,3 +220,7 @@ compose.desktop {
         }
     }
 }
+
+// Temurin 25 for the bundled Mac runtime (hardware AES/SHA on Apple silicon) and CDS archive.
+apply(from = rootProject.file("ks-utility/kotlin/desktop/mac-runtime.gradle.kts"))
+apply(from = rootProject.file("ks-utility/kotlin/desktop/class-sharing.gradle.kts"))

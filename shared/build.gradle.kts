@@ -132,7 +132,7 @@ compose.resources {
 // ---- ks-sync native library for desktop tests (built from ks-utility/rust/ks-sync) ---------------
 abstract class KsSyncHostTask @javax.inject.Inject constructor(private val exec: org.gradle.process.ExecOperations) : DefaultTask() {
     @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val crateDir: DirectoryProperty
-    @get:OutputDirectory abstract val targetDir: DirectoryProperty
+    @get:Internal abstract val targetDir: DirectoryProperty
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
     @get:Input abstract val osName: Property<String>
     @get:Input abstract val osArch: Property<String>
@@ -167,7 +167,7 @@ abstract class KsSyncHostTask @javax.inject.Inject constructor(private val exec:
 val syncHostLibrary by tasks.registering(KsSyncHostTask::class) {
     description = "Builds libks_sync for the host OS/arch so desktopTest exercises real J-PAKE pairing."
     crateDir.set(rootProject.layout.projectDirectory.dir("ks-utility/rust/ks-sync"))
-    targetDir.set(layout.buildDirectory.dir("ks-sync-target"))
+    targetDir.set(rootProject.layout.buildDirectory.dir("cargo/ks-sync"))
     outputDir.set(layout.buildDirectory.dir("ks-sync/host"))
     osName.set(System.getProperty("os.name").orEmpty())
     osArch.set(System.getProperty("os.arch").orEmpty())

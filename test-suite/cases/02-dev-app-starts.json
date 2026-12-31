@@ -4,7 +4,7 @@
   "devices": ["mac", "windows"],
   "run": "test-suite/run-dev-app-starts.sh",
   "expect": ["The start-up check (KS_BEAM_SMOKE_TEST) of the packaged DEV app writes ok"],
-  "seconds": 480,
+  "seconds": 300,
   "level": "core",
   "paths": [],
   "from": "Spec 19 (D85), Kiran Beam 1.9.0"
