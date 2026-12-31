@@ -105,3 +105,34 @@ class SsdpDiscovery(
         }.getOrDefault(emptyList())
     }
 }
+
+/**
+ * Progressive backoff for active SSDP M-SEARCH polling (`2s -> 5s -> 15s -> passive`).
+ * Stops active retries when the window loses focus or devices are already discovered.
+ */
+object SsdpBackoff {
+    const val FAST_MS = 2_000L
+    const val NORMAL_MS = 5_000L
+    const val SLOW_MS = 15_000L
+
+    /**
+     * Returns the next active retry delay in milliseconds, or `null` when polling should switch
+     * to passive mode (no focus, devices already found, or retries exhausted).
+     */
+    fun nextDelayMs(
+        attempt: Int,
+        hasDevices: Boolean,
+        windowFocused: Boolean,
+        baseDelayMs: Long = NORMAL_MS,
+        macLocalNetworkHint: Boolean = false,
+    ): Long? {
+        if (hasDevices || !windowFocused) return null
+        val safeAttempt = attempt.coerceAtLeast(0)
+        return when {
+            macLocalNetworkHint && safeAttempt < 2 -> minOf(baseDelayMs, FAST_MS)
+            safeAttempt == 0 -> minOf(baseDelayMs, FAST_MS)
+            safeAttempt < 3 -> minOf(baseDelayMs, NORMAL_MS)
+            else -> maxOf(baseDelayMs, SLOW_MS)
+        }
+    }
+}

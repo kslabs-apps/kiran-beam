@@ -33,6 +33,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -256,6 +257,12 @@ fun BeamState.handleKey(event: KeyEvent): Boolean {
 private fun Header(state: BeamState) {
     val updateNews = state.platform.updater?.state?.collectAsState()?.value?.news
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(
+            BeamIcons.Cast,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(26.dp),
+        )
         Text(
             stringResource(Res.string.app_name),
             style = MaterialTheme.typography.headlineMedium,
@@ -267,6 +274,7 @@ private fun Header(state: BeamState) {
         Box(contentAlignment = Alignment.CenterEnd) {
             FocusableTextButton(
                 text = stringResource(Res.string.settings_title),
+                icon = BeamIcons.Settings,
                 onClick = { state.settingsOpen = true },
             )
             if (updateNews != null) {
@@ -290,7 +298,11 @@ private fun ColumnScope.DevicePanel(state: BeamState) {
             val searchingLabel = stringResource(Res.string.devices_searching)
             CircularProgressIndicator(Modifier.size(18.dp).semantics { contentDescription = searchingLabel }, strokeWidth = 2.dp)
         } else {
-            TextButton(onClick = state::search, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(Res.string.devices_refresh)) }
+            TextButton(onClick = state::search, modifier = Modifier.heightIn(min = 48.dp)) {
+                Icon(BeamIcons.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp))
+                Text(stringResource(Res.string.devices_refresh))
+            }
         }
     }
     Spacer(Modifier.height(8.dp))
@@ -336,6 +348,8 @@ private fun ColumnScope.DevicePanel(state: BeamState) {
             Spacer(Modifier.size(10.dp))
             Text(stringResource(Res.string.cast_starting), fontWeight = FontWeight.SemiBold)
         } else {
+            Icon(BeamIcons.Cast, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(8.dp))
             Text(stringResource(Res.string.cast_choose_file), fontWeight = FontWeight.SemiBold)
         }
     }
@@ -346,12 +360,19 @@ private fun ColumnScope.DevicePanel(state: BeamState) {
             enabled = state.selected != null && !state.starting,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth().height(52.dp),
-        ) { Text(stringResource(Res.string.live_show), fontWeight = FontWeight.Medium) }
+        ) {
+            Icon(BeamIcons.ScreenShare, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(8.dp))
+            Text(stringResource(Res.string.live_show), fontWeight = FontWeight.Medium)
+        }
     }
 }
 
 @Composable
 private fun DeviceRow(r: Renderer, selected: Boolean, onClick: () -> Unit) {
+    val isSpeaker = r.model.contains("speaker", ignoreCase = true) ||
+        r.name.contains("speaker", ignoreCase = true) ||
+        r.model.contains("soundbar", ignoreCase = true)
     Card(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
@@ -362,11 +383,23 @@ private fun DeviceRow(r: Renderer, selected: Boolean, onClick: () -> Unit) {
         // Screen readers say which TV is chosen.
         modifier = Modifier.fillMaxWidth().semantics { this.selected = selected },
     ) {
-        Column(Modifier.padding(16.dp)) {
-            Text(r.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val detail = listOf(r.manufacturer, r.model).filter { it.isNotBlank() }.joinToString(" · ")
-            if (detail.isNotEmpty()) {
-                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                if (isSpeaker) BeamIcons.Speaker else BeamIcons.Tv,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+            Column(Modifier.weight(1f)) {
+                Text(r.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val detail = listOf(r.manufacturer, r.model).filter { it.isNotBlank() }.joinToString(" · ")
+                if (detail.isNotEmpty()) {
+                    Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }
@@ -374,7 +407,15 @@ private fun DeviceRow(r: Renderer, selected: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun ColumnScope.CastPanel(state: BeamState, renderer: Renderer, fileName: String) {
-    Text(stringResource(Res.string.cast_to, renderer.name), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(
+            BeamIcons.CastConnected,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(stringResource(Res.string.cast_to, renderer.name), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     Spacer(Modifier.height(6.dp))
     Text(fileName, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
     if (state.tvCannotRead && state.networkHelp == NetworkHelp.WindowsFirewall) {
@@ -420,6 +461,12 @@ private fun ColumnScope.CastPanel(state: BeamState, renderer: Renderer, fileName
     Spacer(Modifier.height(20.dp))
     val playPause: @Composable (Modifier) -> Unit = { m ->
         Button(onClick = state::togglePlay, modifier = m.heightIn(min = 48.dp)) {
+            Icon(
+                if (state.playing) BeamIcons.Pause else BeamIcons.Play,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.size(6.dp))
             Text(stringResource(if (state.playing) Res.string.common_pause else Res.string.cast_play))
         }
     }
@@ -431,14 +478,30 @@ private fun ColumnScope.CastPanel(state: BeamState, renderer: Renderer, fileName
         Spacer(Modifier.height(12.dp))
     }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-        FilledTonalButton(onClick = { state.seekBy(-10) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(Res.string.cast_seek_back)) }
+        FilledTonalButton(onClick = { state.seekBy(-10) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+            Icon(BeamIcons.Replay10, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(6.dp))
+            Text(stringResource(Res.string.cast_seek_back))
+        }
         if (!largeText) playPause(Modifier.weight(1f))
-        FilledTonalButton(onClick = { state.seekBy(10) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(Res.string.cast_seek_forward)) }
+        FilledTonalButton(onClick = { state.seekBy(10) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+            Icon(BeamIcons.Forward10, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(6.dp))
+            Text(stringResource(Res.string.cast_seek_forward))
+        }
     }
     state.volume?.let { level ->
         // The TV's own volume (RenderingControl), when it has one.
         Spacer(Modifier.height(20.dp))
-        Text(stringResource(Res.string.cast_volume), style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(
+                BeamIcons.VolumeUp,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(stringResource(Res.string.cast_volume), style = MaterialTheme.typography.bodySmall)
+        }
         var dragging by remember { mutableStateOf<Float?>(null) }
         val volumeLabel = stringResource(Res.string.cast_volume)
         Slider(
@@ -453,7 +516,11 @@ private fun ColumnScope.CastPanel(state: BeamState, renderer: Renderer, fileName
         )
     }
     Spacer(Modifier.height(12.dp))
-    OutlinedButton(onClick = state::stop, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(Res.string.cast_stop)) }
+    OutlinedButton(onClick = state::stop, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Icon(BeamIcons.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.size(8.dp))
+        Text(stringResource(Res.string.cast_stop))
+    }
 }
 
 @Composable

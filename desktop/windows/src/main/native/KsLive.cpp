@@ -463,6 +463,11 @@ private:
             if (!next) return;
             std::lock_guard l(self->lock);
             if (self->stopping) return;
+            // Skip duplicate WGC frames when the capture clock has not advanced (static screen).
+            int64_t relTime = next.SystemRelativeTime().count();
+            if (self->hasFrameTime && relTime <= self->lastFrameTime) { next.Close(); return; }
+            self->hasFrameTime = true;
+            self->lastFrameTime = relTime;
             if (self->held) self->held.Close();
             self->held = next;
             self->fresh = true;
@@ -491,7 +496,7 @@ private:
             {
                 std::unique_lock l(lock);
                 auto something = [&] { return stopping || (held && (fresh || wantKey || moved)); };
-                wake.wait_for(l, std::chrono::microseconds(resized ? 50000 : sharpen ? kSharpenUs : 400000), something);
+                wake.wait_for(l, std::chrono::microseconds(resized ? 50000 : sharpen ? kSharpenUs : 1000000), something);
                 // Windows does not always tell that a captured window was closed.
                 if (!stopping && what == KsWhatWindow && !IsWindow((HWND)(intptr_t)target)) { stopping = true; reason = KsEndWindowClosed; }
                 if (stopping) return;
@@ -668,7 +673,8 @@ private:
 
     std::mutex lock;
     std::condition_variable wake;
-    bool stopping = false, fresh = false, wantKey = false, moved = false;
+    bool stopping = false, fresh = false, wantKey = false, moved = false, hasFrameTime = false;
+    int64_t lastFrameTime = 0;
     KsEnd reason = KsEndStopped;
     wgc::Direct3D11CaptureFrame held{ nullptr };
 

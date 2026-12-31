@@ -144,6 +144,7 @@ class BeamState(
     }
 
     private var again: Job? = null
+    private var windowFocused: Boolean = true
 
     /**
      * Searches, and repeats a search that finds nothing: a TV may be starting, or the user may be
@@ -152,14 +153,28 @@ class BeamState(
     fun search() = search(searchRepeats)
 
     /** Called when the desktop window regains focus (e.g. after allowing Local Network in System Settings). */
-    fun onWindowFocused() {
-        if (renderers.isEmpty()) search(searchRepeats)
+    fun onWindowFocused() = onWindowFocusChanged(true)
+
+    /** Backs off active SSDP polling to passive when the window loses focus; resumes immediately on focus. */
+    fun onWindowFocusChanged(focused: Boolean) {
+        windowFocused = focused
+        if (focused) {
+            if (renderers.isEmpty()) search(searchRepeats)
+        } else {
+            again?.cancel()
+            again = null
+        }
     }
 
-    private fun nextRetryDelayMs(repeatsLeft: Int): Long {
-        val elapsed = searchRepeats - repeatsLeft
-        return if (networkHelp == NetworkHelp.MacLocalNetwork && elapsed < 6) minOf(searchAgainAfterMs, 2_500L)
-        else searchAgainAfterMs
+    internal fun nextRetryDelayMs(repeatsLeft: Int): Long? {
+        val attempt = searchRepeats - repeatsLeft
+        return com.ks.beam.core.SsdpBackoff.nextDelayMs(
+            attempt = attempt,
+            hasDevices = renderers.isNotEmpty(),
+            windowFocused = windowFocused,
+            baseDelayMs = searchAgainAfterMs,
+            macLocalNetworkHint = networkHelp == NetworkHelp.MacLocalNetwork,
+        )
     }
 
     private fun search(repeats: Int) {
@@ -199,7 +214,9 @@ class BeamState(
                 nothingFound = renderers.isEmpty()
                 if (nothingFound && repeats > 0) {
                     val waitMs = nextRetryDelayMs(repeats)
-                    again = scope.launch { delay(waitMs); search(repeats - 1) }
+                    if (waitMs != null) {
+                        again = scope.launch { delay(waitMs); search(repeats - 1) }
+                    }
                 }
             }
         }

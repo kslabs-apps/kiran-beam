@@ -254,8 +254,8 @@ fun runDesktopApp(options: DesktopOptions) {
             platform.window = window
             DisposableEffect(window, state) {
                 val focusListener = object : WindowFocusListener {
-                    override fun windowGainedFocus(e: WindowEvent) = state.onWindowFocused()
-                    override fun windowLostFocus(e: WindowEvent) {}
+                    override fun windowGainedFocus(e: WindowEvent) = state.onWindowFocusChanged(true)
+                    override fun windowLostFocus(e: WindowEvent) = state.onWindowFocusChanged(false)
                 }
                 window.addWindowFocusListener(focusListener)
                 onDispose { window.removeWindowFocusListener(focusListener) }
