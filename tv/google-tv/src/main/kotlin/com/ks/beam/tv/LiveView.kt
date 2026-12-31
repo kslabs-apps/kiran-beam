@@ -352,11 +352,11 @@ class LiveView private constructor(
         }
         codec = c
         try {
-            val settings = MediaFormat.createVideoFormat(MIME, f.width, f.height).apply {
+            fun buildFormat(withOperatingRate: Boolean): MediaFormat = MediaFormat.createVideoFormat(MIME, f.width, f.height).apply {
                 setByteBuffer("csd-0", ByteBuffer.wrap(H264.withStart(f.sps)))
                 setByteBuffer("csd-1", ByteBuffer.wrap(H264.withStart(f.pps)))
                 setInteger(MediaFormat.KEY_PRIORITY, 0) // real time
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                if (withOperatingRate && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
                 }
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, (f.width * f.height * 3 / 2).coerceIn(512 * 1024, 4 * 1024 * 1024))
@@ -365,14 +365,15 @@ class LiveView private constructor(
                     c.codecInfo.getCapabilitiesForType(MIME).isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
                 ) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             }
+            val settings = buildFormat(withOperatingRate = true)
             c.setCallback(callback, work)
             try {
                 c.configure(settings, to, null, 0)
             } catch (e: IllegalArgumentException) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     // Older/quirky TV decoders occasionally reject KEY_OPERATING_RATE = Short.MAX_VALUE.
-                    settings.removeKey(MediaFormat.KEY_OPERATING_RATE)
-                    c.configure(settings, to, null, 0)
+                    // Rebuild instead of calling removeKey (API 29+) so minSdk 26 stays safe.
+                    c.configure(buildFormat(withOperatingRate = false), to, null, 0)
                 } else {
                     throw e
                 }
