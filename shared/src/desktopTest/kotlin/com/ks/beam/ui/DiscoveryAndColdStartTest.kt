@@ -5,6 +5,7 @@ import com.ks.beam.core.DeviceDescription
 import com.ks.beam.core.FakeRenderer
 import com.ks.beam.core.MediaSource
 import com.ks.beam.core.RendererFinder
+import com.ks.beam.core.SsdpBackoff
 import com.ks.beam.core.SsdpDiscovery
 import com.ks.beam.core.receiver.ReceiverRetry
 import kotlinx.coroutines.CoroutineScope
@@ -109,5 +110,42 @@ class DiscoveryAndColdStartTest {
         // Stays stopped after shutdown.
         retry.ensureStarted()
         assertEquals(2, attempts.get())
+    }
+
+    @Test fun ssdpBackoffRampsAndStopsWhenUnfocusedOrDevicesFound() {
+        assertEquals(2_000L, SsdpBackoff.nextDelayMs(0, hasDevices = false, windowFocused = true))
+        assertEquals(5_000L, SsdpBackoff.nextDelayMs(1, hasDevices = false, windowFocused = true))
+        assertEquals(5_000L, SsdpBackoff.nextDelayMs(2, hasDevices = false, windowFocused = true))
+        assertEquals(15_000L, SsdpBackoff.nextDelayMs(3, hasDevices = false, windowFocused = true))
+        assertEquals(15_000L, SsdpBackoff.nextDelayMs(10, hasDevices = false, windowFocused = true))
+        assertEquals(null, SsdpBackoff.nextDelayMs(0, hasDevices = true, windowFocused = true))
+        assertEquals(null, SsdpBackoff.nextDelayMs(0, hasDevices = false, windowFocused = false))
+    }
+
+    @Test fun beamStateBackoffStopsWhenWindowLosesFocus() {
+        val platform = object : BeamPlatform {
+            override val settings = object : SettingsStore {
+                override fun getString(key: String): String? = null
+                override fun putString(key: String, value: String) {}
+            }
+            override val systemLanguages = listOf("en")
+            override suspend fun pickMedia(): MediaSource? = null
+            @Composable override fun ProvideLanguage(language: String, content: @Composable () -> Unit) = content()
+        }
+        val scope = CoroutineScope(SupervisorJob() + main)
+        val noMulticast = RendererFinder(SsdpDiscovery(interfaceAddresses = { emptyList() }))
+        val state = on { BeamState(platform, scope, finder = noMulticast, searchAgainAfterMs = 5_000L, searchRepeats = 10) }
+        try {
+            assertEquals(2_000L, on { state.nextRetryDelayMs(10) })
+            assertEquals(5_000L, on { state.nextRetryDelayMs(9) })
+            assertEquals(15_000L, on { state.nextRetryDelayMs(7) })
+            on { state.onWindowFocusChanged(false) }
+            assertEquals(null, on { state.nextRetryDelayMs(10) })
+            on { state.onWindowFocusChanged(true) }
+            assertEquals(2_000L, on { state.nextRetryDelayMs(10) })
+        } finally {
+            on { state.stop() }
+            scope.cancel()
+        }
     }
 }

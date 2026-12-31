@@ -356,6 +356,9 @@ class LiveView private constructor(
                 setByteBuffer("csd-0", ByteBuffer.wrap(H264.withStart(f.sps)))
                 setByteBuffer("csd-1", ByteBuffer.wrap(H264.withStart(f.pps)))
                 setInteger(MediaFormat.KEY_PRIORITY, 0) // real time
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+                }
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, (f.width * f.height * 3 / 2).coerceIn(512 * 1024, 4 * 1024 * 1024))
                 // Asked for only where the decoder has it: others may refuse the whole format.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
@@ -363,7 +366,17 @@ class LiveView private constructor(
                 ) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             }
             c.setCallback(callback, work)
-            c.configure(settings, to, null, 0)
+            try {
+                c.configure(settings, to, null, 0)
+            } catch (e: IllegalArgumentException) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    // Older/quirky TV decoders occasionally reject KEY_OPERATING_RATE = Short.MAX_VALUE.
+                    settings.removeKey(MediaFormat.KEY_OPERATING_RATE)
+                    c.configure(settings, to, null, 0)
+                } else {
+                    throw e
+                }
+            }
             c.setOnFrameRenderedListener({ from, timeUs, shownNs -> if (from === codec) shown(timeUs, shownNs) }, work)
             c.start()
             Log.i(TAG, "live ${f.width}x${f.height} on ${c.name}, low latency ${settings.containsKey(MediaFormat.KEY_LOW_LATENCY)}")
