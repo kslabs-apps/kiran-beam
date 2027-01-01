@@ -23,6 +23,7 @@ trap 'rm -rf "$STAGE"' EXIT
 ditto "$APP" "$STAGE/$NAME.app"
 ln -s /Applications "$STAGE/Applications"
 rm -f "$DMG"
-hdiutil create -quiet -volname "$NAME" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
+# ULMO (LZMA) produces the smallest read-only disk image; requires macOS 10.15+ (Apple silicon Compose/Temurin 25 requires 11+).
+hdiutil create -quiet -volname "$NAME" -srcfolder "$STAGE" -fs HFS+ -format ULMO -ov "$DMG"
 hdiutil verify -quiet "$DMG"
 echo "dmg: $DMG"

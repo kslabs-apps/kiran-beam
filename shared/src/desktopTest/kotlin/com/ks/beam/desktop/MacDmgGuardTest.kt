@@ -19,6 +19,9 @@ class MacDmgGuardTest {
         assertTrue(hdiutilIdx > otoolIdx, "otool -L check must run before hdiutil create")
         assertTrue(script.contains("/opt/homebrew/"), "make-dmg.sh must reject /opt/homebrew/")
         assertTrue(script.contains("/usr/local/"), "make-dmg.sh must reject /usr/local/")
+        assertTrue(script.contains("-format ULMO"), "make-dmg.sh must create LZMA (ULMO) images")
+        assertFalse(script.contains("-format UDZO"), "make-dmg.sh must not use zlib (UDZO)")
+        assertTrue(script.contains("hdiutil verify"), "make-dmg.sh must verify the created dmg")
     }
 
     @Test fun makeDmgRejectsHomebrewAndUsrLocalDylibs() {
