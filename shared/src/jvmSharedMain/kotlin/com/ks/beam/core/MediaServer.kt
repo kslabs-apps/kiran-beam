@@ -1,5 +1,6 @@
 package com.ks.beam.core
 
+import com.ks.utility.journal.EventCode
 import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -10,6 +11,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
@@ -23,6 +25,8 @@ class MediaServer(
     private val bindAddress: InetAddress,
     /** The host renderers use to reach this server; differs from [bindAddress] behind NAT (emulators). */
     private val advertisedHost: String = bindAddress.hostAddress,
+    private val soTimeoutMs: Int = 30_000,
+    private val onFault: (EventCode) -> Unit = {},
 ) : AutoCloseable {
     private val server = ServerSocket().apply {
         reuseAddress = true
@@ -42,7 +46,16 @@ class MediaServer(
         pool.execute {
             while (!closed) {
                 val socket = try { server.accept() } catch (_: SocketException) { break }
-                pool.execute { socket.use(::handle) }
+                pool.execute {
+                    try {
+                        socket.use(::handle)
+                    } catch (e: Exception) {
+                        if (!closed) {
+                            val code = if (e is SocketTimeoutException) EventCode.ShellHelperTimeout else EventCode.OpSourceChanged
+                            runCatching { onFault(code) }
+                        }
+                    }
+                }
             }
         }
     }
@@ -67,7 +80,7 @@ class MediaServer(
     }
 
     private fun handle(socket: Socket) {
-        socket.soTimeout = 30_000
+        socket.soTimeout = soTimeoutMs
         val input = BufferedInputStream(socket.getInputStream())
         val out = socket.getOutputStream()
         val request = HttpRequest.read(input) ?: return

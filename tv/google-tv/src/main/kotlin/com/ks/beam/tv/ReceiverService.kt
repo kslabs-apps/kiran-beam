@@ -72,10 +72,23 @@ class ReceiverService : Service() {
         })
         ensureLive(t)
         session = MediaSession.Builder(this, t.player).setSessionActivity(openActivity()).build()
+        val ledger = com.ks.beam.core.ledger.LocalLedger(
+            appDataDir = filesDir.toPath(),
+            settings = com.ks.beam.android.PrefsStore(getSharedPreferences("settings", MODE_PRIVATE)),
+            version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "0.0.0",
+            platform = "google-tv",
+        )
         starter = ReceiverRetry(
             tryStart = {
                 val currentLive = ensureLive(t)
-                startReceiver(this, tvName(this), t, currentLive?.port, pairPort = { currentLive?.pairPort })
+                startReceiver(
+                    this,
+                    tvName(this),
+                    t,
+                    currentLive?.port,
+                    pairPort = { currentLive?.pairPort },
+                    onFault = { code -> ledger.recordFault(code) },
+                )
             },
             onState = { up ->
                 main.post {
