@@ -67,6 +67,7 @@ kotlin {
             dependencies {
                 implementation(libs.ks.utility)
                 implementation(libs.ks.utility.sync)
+                api(libs.ks.utility.journal)
                 api(libs.ks.utility.app.update.ui)
             }
         }
