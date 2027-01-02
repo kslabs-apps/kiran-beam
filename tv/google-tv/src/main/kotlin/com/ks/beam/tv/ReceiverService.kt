@@ -74,7 +74,7 @@ class ReceiverService : Service() {
         session = MediaSession.Builder(this, t.player).setSessionActivity(openActivity()).build()
         val ledger = com.ks.beam.core.ledger.LocalLedger(
             appDataDir = filesDir.toPath(),
-            settings = com.ks.beam.ui.PrefsStore(getSharedPreferences("settings", MODE_PRIVATE)),
+            settings = com.ks.beam.android.PrefsStore(getSharedPreferences("settings", MODE_PRIVATE)),
             version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "0.0.0",
             platform = "google-tv",
         )
