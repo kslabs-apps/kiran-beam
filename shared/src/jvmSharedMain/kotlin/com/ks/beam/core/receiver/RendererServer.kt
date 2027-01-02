@@ -10,6 +10,7 @@ import com.ks.beam.core.respond
 import com.ks.beam.core.safeXml
 import com.ks.beam.core.xmlEscape
 import org.w3c.dom.Element
+import com.ks.utility.journal.EventCode
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.OutputStream
@@ -18,6 +19,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.util.concurrent.Executors
 
 enum class TransportState { NO_MEDIA_PRESENT, STOPPED, PLAYING, PAUSED_PLAYBACK, TRANSITIONING }
@@ -55,6 +57,8 @@ class RendererServer(
     private val livePort: Int? = null,
     /** Where this TV accepts one-time J-PAKE pairing (ks-sync); null when not showing a PIN. */
     private val pairPort: () -> Int? = { null },
+    private val soTimeoutMs: Int = 10_000,
+    private val onFault: (EventCode) -> Unit = {},
 ) : AutoCloseable {
     // Listens on every interface (a TV may have Wi-Fi and Ethernet, an emulator is reached through
     // adb forward on localhost) and announces [bindAddress] as its location.
@@ -71,7 +75,16 @@ class RendererServer(
         pool.execute {
             while (!closed) {
                 val socket = try { server.accept() } catch (_: SocketException) { break }
-                pool.execute { socket.use(::handle) }
+                pool.execute {
+                    try {
+                        socket.use(::handle)
+                    } catch (e: Exception) {
+                        if (!closed) {
+                            val code = if (e is SocketTimeoutException) EventCode.ShellHelperTimeout else EventCode.OpSourceChanged
+                            runCatching { onFault(code) }
+                        }
+                    }
+                }
             }
         }
     }
@@ -83,7 +96,7 @@ class RendererServer(
     }
 
     private fun handle(socket: Socket) {
-        socket.soTimeout = 10_000
+        socket.soTimeout = soTimeoutMs
         val input = BufferedInputStream(socket.getInputStream())
         val out = socket.getOutputStream()
         val request = HttpRequest.read(input) ?: return

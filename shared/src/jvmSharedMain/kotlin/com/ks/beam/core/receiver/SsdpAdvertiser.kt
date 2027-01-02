@@ -113,8 +113,9 @@ class SsdpAdvertiser(
 class Receiver(
     name: String, udn: String, target: PlaybackTarget, bindAddress: InetAddress, ssdpPort: Int = 1900,
     livePort: Int? = null, pairPort: () -> Int? = { null },
+    onFault: (com.ks.utility.journal.EventCode) -> Unit = {},
 ) : AutoCloseable {
-    val server = RendererServer(name, udn, target, bindAddress, livePort, pairPort)
+    val server = RendererServer(name, udn, target, bindAddress, livePort, pairPort, onFault = onFault)
     val advertiser = SsdpAdvertiser(server.location, udn, ssdpPort)
 
     override fun close() {

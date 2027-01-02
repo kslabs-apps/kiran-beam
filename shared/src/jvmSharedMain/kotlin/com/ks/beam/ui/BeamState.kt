@@ -303,7 +303,16 @@ class BeamState(
                 val c = withContext(Dispatchers.IO) {
                     previous?.thread?.join(3000)
                     live?.awaitStopped()
-                    Cast(renderer, media)
+                    Cast(
+                        renderer,
+                        media,
+                        serverFor = {
+                            com.ks.beam.core.MediaServer(
+                                com.ks.beam.core.MediaServer.localAddressFor(it.host),
+                                onFault = { code -> platform.ledger?.recordFault(code) },
+                            )
+                        },
+                    )
                 }
                 if (mine != turn) return@launch c.discard()
                 opening = c
@@ -331,8 +340,10 @@ class BeamState(
                     lock?.changed()
                 }
             } catch (e: UpnpException) {
+                platform.ledger?.recordFault(com.ks.utility.journal.EventCode.DecodeFallback)
                 if (mine == turn) error = if (e.code == 714) BeamError.Format(e.code) else BeamError.Refused(e.code)
             } catch (e: Exception) {
+                platform.ledger?.recordFault(com.ks.utility.journal.EventCode.ShellHelperTimeout)
                 if (mine == turn) error = BeamError.NoResponse
             } finally {
                 if (mine == turn) { opening = null; incoming = null; starting = false; if (cast == null) releaseLock() }
