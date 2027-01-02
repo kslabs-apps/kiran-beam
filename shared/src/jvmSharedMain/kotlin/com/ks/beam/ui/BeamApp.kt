@@ -195,6 +195,7 @@ fun BeamApp(
                                     themeChoice = state.themeChoice,
                                     onTheme = state::chooseTheme,
                                     updates = platform.updater,
+                                    ledger = platform.ledger,
                                     onBack = { state.settingsOpen = false },
                                 )
                             }

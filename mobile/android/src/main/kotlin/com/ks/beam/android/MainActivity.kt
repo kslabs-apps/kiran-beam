@@ -100,6 +100,15 @@ class MainActivity : ComponentActivity(), BeamPlatform {
         runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "0.0.0"
     }
 
+    override val ledger: com.ks.beam.core.ledger.LocalLedger by lazy {
+        com.ks.beam.core.ledger.LocalLedger(
+            appDataDir = filesDir.toPath(),
+            settings = settings,
+            version = appVersion,
+            platform = "android",
+        )
+    }
+
     @Volatile private var beamState: BeamState? = null
     private val systemBars = SystemBarsSync(
         apply = ::applySystemBars,

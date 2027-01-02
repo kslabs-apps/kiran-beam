@@ -110,6 +110,7 @@ fun ReceiverScreen(
     updates: AppUpdates? = null,
     appVersion: String = "0.0.0",
     live: LiveView? = null,
+    ledger: com.ks.beam.core.ledger.LocalLedger? = null,
 ) {
     var settingsOpen by remember { mutableStateOf(false) }
     val darkScheme = darkColorScheme(
@@ -140,6 +141,7 @@ fun ReceiverScreen(
                             languageChoice = languageChoice,
                             onLanguage = onLanguage,
                             updates = updates,
+                            ledger = ledger,
                             onBack = { settingsOpen = false },
                         )
                     }

@@ -117,6 +117,21 @@ private class DesktopPlatform(
 
     override val appVersion: String = desktopAppVersion()
 
+    override val ledger: com.ks.beam.core.ledger.LocalLedger? = DesktopSecretBox.storeDirectory()?.let { dir ->
+        val os = System.getProperty("os.name").orEmpty()
+        val platformName = when {
+            os.startsWith("Mac") -> "macos"
+            os.startsWith("Windows") -> "windows"
+            else -> "linux"
+        }
+        com.ks.beam.core.ledger.LocalLedger(
+            appDataDir = dir.toPath(),
+            settings = settings,
+            version = appVersion,
+            platform = platformName,
+        )
+    }
+
     // Not during the start-up check (CI): it makes no internet request. A DEV build stands beside the
     // released app and must not install that one.
     override val updater = if (!LiveBuild.DEV && System.getenv("KS_BEAM_SMOKE_TEST").isNullOrBlank()) {

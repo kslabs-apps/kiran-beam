@@ -67,6 +67,9 @@ interface BeamPlatform {
     /** Kiran Beam's shared KS Core `0.39.0` updater; null in tests or DEV builds. */
     val updater: com.ks.utility.appupdate.ui.AppUpdates? get() = null
 
+    /** Local, zero-network issue ledger (Spec 96 §2); null in tests that do not need it. */
+    val ledger: com.ks.beam.core.ledger.LocalLedger? get() = null
+
     /** The OS's own colours (Android 12+: from the wallpaper; Windows: High Contrast); null keeps Kiran Beam's. */
     @Composable
     fun colorScheme(dark: Boolean): ColorScheme? = colorScheme()

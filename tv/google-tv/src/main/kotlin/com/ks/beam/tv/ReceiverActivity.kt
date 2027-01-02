@@ -44,6 +44,14 @@ class ReceiverActivity : ComponentActivity() {
     private val appVersion by lazy {
         runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "0.0.0"
     }
+    private val ledger by lazy {
+        com.ks.beam.core.ledger.LocalLedger(
+            appDataDir = filesDir.toPath(),
+            settings = settings,
+            version = appVersion,
+            platform = "google-tv",
+        )
+    }
     // The TV app's own APK from KS Beam's releases, never the phone app's.
     private val updater by lazy {
         androidUpdater(
@@ -91,6 +99,7 @@ class ReceiverActivity : ComponentActivity() {
                     updates = updater,
                     appVersion = appVersion,
                     live = live,
+                    ledger = ledger,
                 )
             }
         }
